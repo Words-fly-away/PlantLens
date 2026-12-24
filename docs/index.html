@@ -6,6 +6,7 @@
   <title>PlantLens · 20 类植物智能识别平台</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
     .drop-active { border-color: #10b981 !important; background-color: rgba(16, 185, 129, 0.08) !important; }
@@ -241,7 +242,7 @@
         <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
           <div class="flex items-center justify-between">
             <h3 class="font-semibold text-sm text-slate-900">🌿 发布公开观察（物种 · 城市 · 季节标签）</h3>
-            <span class="text-[11px] text-slate-400">已开启 UGC 合规过滤</span>
+            <span id="communityBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">连接中…</span>
           </div>
           <form id="obsForm" class="space-y-2.5 text-xs">
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -297,7 +298,7 @@
   </main>
 
   <footer class="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
-    PlantLens v2.4 · 基于 EfficientNet-B0 与 ONNX Runtime 的植物智能识别平台 · MIT License
+    PlantLens v2.5 · 基于 EfficientNet-B0 与 ONNX Runtime 的植物智能识别平台 · MIT License
   </footer>
 
   <script>
@@ -335,7 +336,7 @@
         });
         if (target === 'history') loadAndRenderHistory();
         if (target === 'stats') loadAndRenderStats();
-        if (target === 'community') { loadObservations(); loadChat(); }
+        if (target === 'community') { startRealtime(); loadObservations(); loadChat(); }
       });
     });
 
@@ -828,6 +829,40 @@
     };
 
     // F10 & F11 Community helpers
+    // Supabase cloud (publishable key only; RLS restricts anon to SELECT visible rows + INSERT)
+    const SUPABASE_URL = 'https://jkgrptiqdjdmjzayeayt.supabase.co';
+    const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_CS-FY7w5u8kMGsVtNxdOcg__-YTYxes';
+    const UGC_BLOCKED_WORDS = ['剧毒可食', '包治百病', '赌博', '色情', '暴力袭击', '私下交易', '代考', '诈骗'];
+    let sb = null;
+    let realtimeOn = false;
+    try {
+      if (window.supabase && window.supabase.createClient) sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+    } catch (e) { console.warn('Supabase init failed:', e); }
+    const useCloud = () => engineMode !== 'api' && !!sb;
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const fmtTime = (t) => { if (!t) return ''; const d = new Date(t); return isNaN(d) ? String(t).replace('T', ' ').slice(0, 16) : d.toLocaleString('zh-CN', { hour12: false }).slice(0, 16); };
+    function ugcCheck(text) {
+      for (const w of UGC_BLOCKED_WORDS) if (text.includes(w)) return `内容触发合规审核（包含敏感词「${w}」），请修改后发布`;
+      return null;
+    }
+    function setCommunityBadge() {
+      const b = $('communityBadge'); if (!b) return;
+      if (engineMode === 'api') { b.textContent = '🖥️ 本地 FastAPI 社区（UGC 过滤已开启）'; b.className = 'text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700'; }
+      else if (sb && realtimeOn) { b.textContent = '🟢 云端实时互通（Supabase Realtime）'; b.className = 'text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-medium'; }
+      else if (sb) { b.textContent = '🟡 云端已连接（实时通道连接中…）'; b.className = 'text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700'; }
+      else { b.textContent = '⚪ 离线模式（仅本机可见）'; b.className = 'text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500'; }
+    }
+    function startRealtime() {
+      if (!useCloud() || window.__plRealtime) { setCommunityBadge(); return; }
+      window.__plRealtime = sb.channel('plantlens-community')
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'observations' }, () => loadObservations())
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages' }, (p) => {
+          const room = $('chatRoom').value;
+          if (room === '#全部交流' || p.new.room_tag === room) loadChat();
+        })
+        .subscribe((status) => { realtimeOn = status === 'SUBSCRIBED'; setCommunityBadge(); });
+      setCommunityBadge();
+    }
     const BLOCK_KEY = 'plantlens_blocked_authors';
     const LOCAL_OBS_KEY = 'plantlens_local_obs';
     const LOCAL_CHAT_KEY = 'plantlens_local_chat';
@@ -848,6 +883,9 @@
         });
         const j = await resp.json();
         alert(resp.ok ? '✅ ' + j.note : (j.message || '举报失败'));
+      } else if (useCloud()) {
+        const { error } = await sb.from('ugc_reports').insert({ target_type: targetType, target_id: targetId, reporter: ($('obsAuthor').value.trim() || '匿名用户').slice(0, 40), reason: reason.slice(0, 200) });
+        alert(error ? '举报失败：' + error.message : '✅ 举报已提交到云端审核队列，感谢反馈！');
       } else {
         alert('✅ 已记录举报（连接 FastAPI 后端后将进入管理员 UGC 审核队列）');
       }
@@ -864,6 +902,12 @@
         if (sp) ps.set('species', sp); if (se) ps.set('season', se); if (ci) ps.set('city', ci);
         const r = await fetch('/observations?' + ps.toString());
         items = (await r.json()).items || [];
+      } else if (useCloud()) {
+        let q = sb.from('observations').select('*').order('created_at', { ascending: false }).limit(100);
+        if (sp) q = q.eq('species', sp); if (se) q = q.eq('season', se); if (ci) q = q.ilike('city', `%${ci}%`);
+        const { data, error } = await q;
+        if (error) console.warn(error);
+        items = data || [];
       } else {
         items = JSON.parse(localStorage.getItem(LOCAL_OBS_KEY) || '[]').filter(o =>
           (!sp || o.species === sp) && (!se || o.season === se) && (!ci || o.city.includes(ci))
@@ -874,16 +918,16 @@
         <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 text-xs">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-1.5">
-              <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">#${o.species}</span>
-              <span class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700">#${o.city}</span>
-              <span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">#${o.season}</span>
+              <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">#${esc(o.species)}</span>
+              <span class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700">#${esc(o.city)}</span>
+              <span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">#${esc(o.season)}</span>
             </div>
-            <span class="text-slate-400 font-mono">${o.author} · ${(o.created_at || '').replace('T', ' ').slice(0, 16)}</span>
+            <span class="text-slate-400 font-mono">${esc(o.author)} · ${esc(fmtTime(o.created_at))}</span>
           </div>
-          <p class="text-slate-700 leading-relaxed">${o.note}</p>
+          <p class="text-slate-700 leading-relaxed">${esc(o.note)}</p>
           <div class="flex justify-end gap-3 pt-1 text-[11px] text-slate-400">
-            <button onclick="reportUgc('observation','${o.id}')" class="hover:text-rose-600">🚩 举报</button>
-            <button onclick="blockAuthor('${o.author.replace(/'/g, '')}')" class="hover:text-slate-700">🚫 拉黑作者</button>
+            <button onclick="reportUgc('observation','${esc(o.id)}')" class="hover:text-rose-600">🚩 举报</button>
+            <button onclick="blockAuthor(decodeURIComponent('${encodeURIComponent(o.author).replace(/'/g, '%27')}'))" class="hover:text-slate-700">🚫 拉黑作者</button>
           </div>
         </div>`).join('') : '<div class="bg-white rounded-2xl border border-slate-200 p-6 text-center text-xs text-slate-400">暂无公开观察，快来发布第一条吧！</div>';
     }
@@ -895,6 +939,12 @@
       if (engineMode === 'api') {
         const r = await fetch('/chat/messages?room_tag=' + encodeURIComponent(room));
         items = (await r.json()).items || [];
+      } else if (useCloud()) {
+        let q = sb.from('chat_messages').select('*').order('created_at', { ascending: false }).limit(100);
+        if (room !== '#全部交流') q = q.eq('room_tag', room);
+        const { data, error } = await q;
+        if (error) console.warn(error);
+        items = (data || []).reverse();
       } else {
         items = JSON.parse(localStorage.getItem(LOCAL_CHAT_KEY) || '[]').filter(m => room === '#全部交流' || m.room_tag === room);
       }
@@ -902,13 +952,13 @@
       $('chatMessages').innerHTML = items.length ? items.map(m => `
         <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
           <div class="flex items-center justify-between text-[11px]">
-            <div><b class="text-slate-800">${m.author}</b> <span class="text-emerald-700 ml-1">${m.room_tag}</span></div>
+            <div><b class="text-slate-800">${esc(m.author)}</b> <span class="text-emerald-700 ml-1">${esc(m.room_tag)}</span> <span class="text-slate-400 ml-1">${esc(fmtTime(m.created_at))}</span></div>
             <div class="flex items-center gap-2 text-slate-400">
-              <button onclick="reportUgc('message','${m.id}')" class="hover:text-rose-600">举报</button>
-              <button onclick="blockAuthor('${m.author.replace(/'/g, '')}')" class="hover:text-slate-700">拉黑</button>
+              <button onclick="reportUgc('message','${esc(m.id)}')" class="hover:text-rose-600">举报</button>
+              <button onclick="blockAuthor(decodeURIComponent('${encodeURIComponent(m.author).replace(/'/g, '%27')}'))" class="hover:text-slate-700">拉黑</button>
             </div>
           </div>
-          <p class="text-slate-700">${m.content}</p>
+          <p class="text-slate-700">${esc(m.content)}</p>
         </div>`).join('') : '<div class="text-center text-slate-400 py-8">该兴趣标签频道暂无发言，打个招呼吧～</div>';
       $('chatMessages').scrollTop = $('chatMessages').scrollHeight;
     }
@@ -933,6 +983,11 @@
         const resp = await fetch('/observations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
         const j = await resp.json();
         if (!resp.ok) return alert(j.message || '发布失败');
+      } else if (useCloud()) {
+        const bad = ugcCheck(payload.note + payload.author + payload.city); if (bad) return alert(bad);
+        payload.author = payload.author.slice(0, 40); payload.city = payload.city.slice(0, 40); payload.note = payload.note.slice(0, 400);
+        const { error } = await sb.from('observations').insert(payload);
+        if (error) return alert('发布失败：' + error.message);
       } else {
         const list = JSON.parse(localStorage.getItem(LOCAL_OBS_KEY) || '[]');
         list.unshift({ id: 'obs_' + Date.now(), ...payload, created_at: new Date().toISOString().slice(0, 19) });
@@ -949,6 +1004,11 @@
         const resp = await fetch('/chat/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
         const j = await resp.json();
         if (!resp.ok) return alert(j.message || '发送失败');
+      } else if (useCloud()) {
+        const bad = ugcCheck(payload.content + payload.author); if (bad) return alert(bad);
+        payload.author = payload.author.slice(0, 40); payload.content = payload.content.slice(0, 300);
+        const { error } = await sb.from('chat_messages').insert(payload);
+        if (error) return alert('发送失败：' + error.message);
       } else {
         const list = JSON.parse(localStorage.getItem(LOCAL_CHAT_KEY) || '[]');
         list.push({ id: 'msg_' + Date.now(), ...payload, created_at: new Date().toISOString().slice(0, 19) });

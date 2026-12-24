@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PlantLens · 20 类植物智能识别平台</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .drop-active { border-color: #10b981 !important; background-color: rgba(16, 185, 129, 0.08) !important; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col">
+  <!-- Navbar -->
+  <header class="sticky top-0 z-20 bg-white/85 backdrop-blur border-b border-slate-200">
+    <div class="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-base shadow-sm">🌿</div>
+        <div>
+          <span class="font-bold text-base tracking-tight">PlantLens</span>
+          <span class="hidden sm:inline text-xs text-slate-500 ml-1.5">EfficientNet-B0 · 20 类植物智能识别</span>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="engineBadge" class="text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-medium">
+          正在检测推理引擎…
+        </span>
+        <a href="https://github.com/Words-fly-away/PlantLens" id="ghLink" target="_blank" rel="noopener"
+           class="text-xs px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700">
+          GitHub
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Tabs -->
+  <div class="max-w-5xl w-full mx-auto px-4 pt-4">
+    <div class="inline-flex p-1 rounded-xl bg-slate-200/70 text-sm font-medium">
+      <button data-tab="recognize" class="tab-btn px-4 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs transition">📸 拍照识别</button>
+      <button data-tab="encyclopedia" class="tab-btn px-4 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">📚 20 类百科</button>
+      <button data-tab="history" class="tab-btn px-4 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">🕘 识别历史 <span id="histCount" class="ml-1 text-xs bg-slate-300/70 px-1.5 py-0.5 rounded-full">0</span></button>
+    </div>
+  </div>
+
+  <!-- Main Content -->
+  <main class="max-w-5xl w-full mx-auto px-4 py-5 flex-1">
+    <!-- Tab 1: Recognize -->
+    <section id="tab-recognize" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <!-- Left: Upload / Camera -->
+      <div class="lg:col-span-5 space-y-4">
+        <div id="dropZone" class="bg-white border-2 border-dashed border-slate-300 rounded-2xl p-6 text-center transition cursor-pointer hover:border-emerald-500">
+          <input id="fileInput" type="file" accept="image/jpeg,image/png,image/webp" class="hidden" />
+          <input id="camInput" type="file" accept="image/*" capture="environment" class="hidden" />
+          <div id="previewEmpty" class="py-6 space-y-3">
+            <div class="w-14 h-14 mx-auto rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-2xl">📷</div>
+            <div>
+              <p class="font-semibold text-slate-800">拖拽植物照片到这里，或点击上传</p>
+              <p class="text-xs text-slate-500 mt-1">支持 JPG / PNG / WebP（≤10 MB）· 覆盖 20 种常见植物 + 拒识保护</p>
+            </div>
+          </div>
+          <div id="previewBox" class="hidden space-y-3">
+            <img id="previewImg" alt="待识别植物预览" class="max-h-64 mx-auto rounded-xl object-contain shadow-sm" />
+            <p id="fileMeta" class="text-xs text-slate-500"></p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <button id="btnPick" class="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm shadow-sm transition">
+            🖼️ 选择图片
+          </button>
+          <button id="btnCam" class="py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 font-medium text-sm transition">
+            📸 拍照识别
+          </button>
+        </div>
+
+        <!-- Model Info Card -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 text-xs text-slate-600 space-y-1.5">
+          <div class="flex justify-between"><span>模型架构</span><span class="font-mono font-semibold text-slate-800">EfficientNet-B0 (ONNX)</span></div>
+          <div class="flex justify-between"><span>实测精度</span><span class="font-mono font-semibold text-emerald-700">20 类 Top-1 91.83% · Top-5 98.35%</span></div>
+          <div class="flex justify-between"><span>拒识机制</span><span class="font-mono text-slate-800">阈值 0.60 + 负类拦截</span></div>
+          <div class="pt-1.5 border-t border-slate-100 text-amber-700">
+            ⚠️ 识别与百科结果仅供参考，请勿据此采食或入药。
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Result & Encyclopedia -->
+      <div class="lg:col-span-7">
+        <div id="resultIdle" class="bg-white rounded-2xl border border-slate-200 p-8 text-center h-full flex flex-col items-center justify-center space-y-3">
+          <div class="text-4xl">🌱</div>
+          <h2 class="font-semibold text-slate-800">等待上传植物照片</h2>
+          <p class="text-xs text-slate-500 max-w-sm leading-relaxed">
+            上传银杏、桂花、月季、荷花、樱花、郁金香、向日葵、紫藤等 20 种常见植物照片，系统将输出 Top-5 候选置信度与植物百科卡片；若上传截图或非目标植物，将自动触发拒识保护。
+          </p>
+        </div>
+
+        <div id="resultLoading" class="hidden bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3">
+          <div class="w-10 h-10 mx-auto border-4 border-emerald-200 border-t-emerald-600 rounded-full animate-spin"></div>
+          <p id="loadingText" class="text-sm font-medium text-slate-700">正在识别中…</p>
+        </div>
+
+        <div id="resultCard" class="hidden space-y-4">
+          <!-- Primary Verdict -->
+          <div id="verdictBox" class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span id="verdictBadge" class="text-xs font-semibold px-2 py-0.5 rounded-full"></span>
+                  <span id="verdictTime" class="text-xs font-mono text-slate-500"></span>
+                </div>
+                <h2 id="verdictTitle" class="text-2xl font-bold text-slate-900 mt-1.5"></h2>
+                <p id="verdictSci" class="text-sm italic text-slate-500"></p>
+              </div>
+              <div class="text-right">
+                <div class="text-xs text-slate-500">置信度</div>
+                <div id="verdictConf" class="text-2xl font-bold font-mono tabular-nums text-emerald-600"></div>
+              </div>
+            </div>
+            <div id="rejectBanner" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800"></div>
+
+            <!-- Top-5 Bars -->
+            <div class="pt-3 border-t border-slate-100 space-y-2">
+              <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Top-5 候选概率</div>
+              <div id="top5List" class="space-y-2"></div>
+            </div>
+          </div>
+
+          <!-- Encyclopedia Card -->
+          <div id="encycCard" class="hidden bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="font-semibold text-slate-900">📖 植物百科卡片</h3>
+              <span id="encycFamily" class="text-xs px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-medium"></span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div class="p-3 rounded-xl bg-slate-50"><span class="text-slate-500 block mb-0.5">花期 / 观赏期</span><span id="encycBloom" class="font-medium text-slate-800"></span></div>
+              <div class="p-3 rounded-xl bg-slate-50"><span class="text-slate-500 block mb-0.5">常见生境</span><span id="encycHabitat" class="font-medium text-slate-800"></span></div>
+            </div>
+            <div class="text-xs space-y-2 leading-relaxed">
+              <p><span class="font-semibold text-slate-700">形态特征：</span><span id="encycFeatures" class="text-slate-600"></span></p>
+              <p><span class="font-semibold text-slate-700">易混物种辨析：</span><span id="encycSimilar" class="text-slate-600"></span></p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Encyclopedia -->
+    <section id="tab-encyclopedia" class="hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="font-semibold text-slate-800">支持的 20 种植物图鉴</h2>
+        <input id="searchEncyc" type="text" placeholder="搜索中文名 / 学名 / 科属…"
+               class="px-3 py-1.5 text-sm rounded-xl border border-slate-300 bg-white w-full sm:w-64 focus:outline-none focus:border-emerald-500" />
+      </div>
+      <div id="encycGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    </section>
+
+    <!-- Tab 3: History -->
+    <section id="tab-history" class="hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="text-sm text-slate-600">本地浏览器存储（不上传隐私），支持一键导出 CSV</div>
+        <div class="flex gap-2">
+          <button id="btnExportCsv" class="px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-700">⬇️ 导出 CSV</button>
+          <button id="btnClearHist" class="px-3 py-1.5 text-xs font-medium rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100">🗑️ 清空记录</button>
+        </div>
+      </div>
+      <div id="histList" class="space-y-2.5"></div>
+    </section>
+  </main>
+
+  <footer class="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
+    PlantLens · 基于 EfficientNet-B0 与 ONNX Runtime 的植物智能识别平台 · MIT License
+  </footer>
+
+  <script>
+    const IMG_SIZE = 256;
+    const RESIZE_SHORT = 288;
+    const MEAN = [0.485, 0.456, 0.406];
+    const STD = [0.229, 0.224, 0.225];
+    const THRESHOLD = 0.60;
+    const MARGIN = 0.15;
+    const NEG_MASS_LIMIT = 0.55;
+    const HIST_KEY = 'plantlens_history_v2';
+
+    let engineMode = 'checking'; // 'api' | 'web'
+    let classesSpec = null;
+    let ortSession = null;
+
+    const $ = id => document.getElementById(id);
+
+    // Tabs
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        document.querySelectorAll('.tab-btn').forEach(b => {
+          b.className = b === btn
+            ? 'tab-btn px-4 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs transition'
+            : 'tab-btn px-4 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition';
+        });
+        ['recognize', 'encyclopedia', 'history'].forEach(t => {
+          $('tab-' + t).classList.toggle('hidden', t !== target);
+        });
+        if (target === 'history') renderHistory();
+      });
+    });
+
+    async function init() {
+      // Load encyclopedia
+      try {
+        const res = await fetch('./data/encyclopedia.json');
+        classesSpec = await res.json();
+        renderEncyclopedia('');
+      } catch (e) {
+        console.error('Failed to load encyclopedia:', e);
+      }
+
+      // Detect FastAPI backend vs GitHub Pages standalone mode
+      try {
+        const h = await fetch('/health', { signal: AbortSignal.timeout(1500) });
+        if (h.ok) {
+          const j = await h.json();
+          if (j.status === 'ok') {
+            engineMode = 'api';
+            $('engineBadge').textContent = `⚡ FastAPI CPU 后端 (${j.plant_classes || 20} 类)`;
+            $('engineBadge').className = 'text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-medium';
+            updateHistCount();
+            return;
+          }
+        }
+      } catch (_) {}
+
+      engineMode = 'web';
+      $('engineBadge').textContent = '🌐 浏览器本地 ONNX 推理（零服务器）';
+      $('engineBadge').className = 'text-xs px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 font-medium';
+      updateHistCount();
+    }
+
+    async function ensureOrtSession() {
+      if (ortSession) return ortSession;
+      $('loadingText').textContent = '首次运行：正在下载并初始化 ONNX 模型（15.4 MB，浏览器会自动缓存）…';
+      ort.env.wasm.numThreads = 1;
+      ortSession = await ort.InferenceSession.create('./models/efficientnet_b0_fp32.onnx', {
+        executionProviders: ['wasm'],
+      });
+      return ortSession;
+    }
+
+    function preprocessImage(img) {
+      // Resize shorter side to 288, then center crop 256x256
+      const scale = RESIZE_SHORT / Math.min(img.naturalWidth, img.naturalHeight);
+      const rw = Math.round(img.naturalWidth * scale);
+      const rh = Math.round(img.naturalHeight * scale);
+      const c1 = document.createElement('canvas');
+      c1.width = rw; c1.height = rh;
+      c1.getContext('2d').drawImage(img, 0, 0, rw, rh);
+
+      const c2 = document.createElement('canvas');
+      c2.width = IMG_SIZE; c2.height = IMG_SIZE;
+      const sx = Math.floor((rw - IMG_SIZE) / 2);
+      const sy = Math.floor((rh - IMG_SIZE) / 2);
+      const ctx2 = c2.getContext('2d');
+      ctx2.drawImage(c1, sx, sy, IMG_SIZE, IMG_SIZE, 0, 0, IMG_SIZE, IMG_SIZE);
+
+      const { data } = ctx2.getImageData(0, 0, IMG_SIZE, IMG_SIZE);
+      const area = IMG_SIZE * IMG_SIZE;
+      const floatData = new Float32Array(3 * area);
+      for (let i = 0; i < area; i++) {
+        const r = data[i * 4] / 255.0;
+        const g = data[i * 4 + 1] / 255.0;
+        const b = data[i * 4 + 2] / 255.0;
+        floatData[i] = (r - MEAN[0]) / STD[0];
+        floatData[area + i] = (g - MEAN[1]) / STD[1];
+        floatData[2 * area + i] = (b - MEAN[2]) / STD[2];
+      }
+      return new ort.Tensor('float32', floatData, [1, 3, IMG_SIZE, IMG_SIZE]);
+    }
+
+    function softmax(arr) {
+      const max = Math.max(...arr);
+      const exps = Array.from(arr, v => Math.exp(v - max));
+      const sum = exps.reduce((a, b) => a + b, 0);
+      return exps.map(v => v / sum);
+    }
+
+    function decideClient(probs) {
+      const classes = classesSpec.classes;
+      const plants = classes.filter(c => !String(c.sci || '').startsWith('__'));
+      const negs = classes.filter(c => String(c.sci || '').startsWith('__'));
+      let plantMass = 0, negMass = 0;
+      let bestPlant = null, bestPlantP = -1;
+      let bestNegP = -1;
+      let shotP = 0, otherP = 0;
+
+      plants.forEach(c => {
+        const p = probs[c.id] || 0;
+        plantMass += p;
+        if (p > bestPlantP) { bestPlantP = p; bestPlant = c; }
+      });
+      negs.forEach(c => {
+        const p = probs[c.id] || 0;
+        negMass += p;
+        if (p > bestNegP) bestNegP = p;
+        if (c.sci === '__screenshot__') shotP = p;
+        if (c.sci === '__other_plant__') otherP = p;
+      });
+
+      const top5 = probs
+        .map((p, i) => ({ id: i, zh: classes[i].zh, sci: classes[i].sci, prob: Number(p.toFixed(4)), is_negative: String(classes[i].sci || '').startsWith('__') }))
+        .sort((a, b) => b.prob - a.prob)
+        .slice(0, 5);
+
+      const kind = shotP >= otherP ? '手机截图' : '非目标植物';
+      const base = { confidence: Number((plantMass >= negMass ? bestPlantP : bestNegP).toFixed(4)), top5, engine: 'onnxruntime-web-wasm' };
+
+      if (negMass >= plantMass) {
+        return { ...base, label: -1, label_zh: '暂未识别', is_other: true, reason: `负类占优（负类 ${negMass.toFixed(2)} ≥ 植物类 ${plantMass.toFixed(2)}），更像「${kind}」` };
+      }
+      if (bestPlantP < THRESHOLD) {
+        return { ...base, label: -1, label_zh: '暂未识别', is_other: true, reason: `最高植物类置信度 ${(bestPlantP * 100).toFixed(1)}% < 阈值 ${THRESHOLD * 100}%` };
+      }
+      const lead = bestPlantP - bestNegP;
+      if (lead < MARGIN || negMass >= NEG_MASS_LIMIT) {
+        return { ...base, label: -1, label_zh: '暂未识别', is_other: true, reason: `证据不足（领先负类 ${(lead * 100).toFixed(1)}%），更像「${kind}」` };
+      }
+      return { ...base, label: bestPlant.id, label_zh: bestPlant.zh, is_other: false, encyclopedia: bestPlant };
+    }
+
+    async function handleFile(file) {
+      if (!file) return;
+      if (file.size > 10 * 1024 * 1024) {
+        alert('图片超过 10 MB 上限，请压缩后再试');
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      $('previewImg').src = url;
+      $('previewEmpty').classList.add('hidden');
+      $('previewBox').classList.remove('hidden');
+      $('fileMeta').textContent = `${file.name} · ${(file.size / 1024).toFixed(1)} KB`;
+
+      $('resultIdle').classList.add('hidden');
+      $('resultCard').classList.add('hidden');
+      $('resultLoading').classList.remove('hidden');
+      $('loadingText').textContent = '正在识别植物特征…';
+
+      try {
+        let result;
+        if (engineMode === 'api') {
+          const fd = new FormData();
+          fd.append('file', file);
+          const resp = await fetch('/predict', { method: 'POST', body: fd });
+          result = await resp.json();
+          if (!resp.ok) throw new Error(result.message || '识别失败');
+        } else {
+          await new Promise((res, rej) => {
+            if ($('previewImg').complete && $('previewImg').naturalWidth) return res();
+            $('previewImg').onload = res;
+            $('previewImg').onerror = () => rej(new Error('图片解码失败'));
+          });
+          const sess = await ensureOrtSession();
+          $('loadingText').textContent = '正在浏览器本地执行 ONNX 推理…';
+          const t0 = performance.now();
+          const tensor = preprocessImage($('previewImg'));
+          const out = await sess.run({ [sess.inputNames[0]]: tensor });
+          const logits = out[sess.outputNames[0]].data;
+          const probs = softmax(logits);
+          result = decideClient(probs);
+          result.elapsed_ms = Number((performance.now() - t0).toFixed(1));
+        }
+        renderResult(result, file.name);
+        saveHistory(result, file.name);
+      } catch (err) {
+        $('resultLoading').classList.add('hidden');
+        $('resultIdle').classList.remove('hidden');
+        alert('识别出错：' + err.message);
+      }
+    }
+
+    function renderResult(r, fileName) {
+      $('resultLoading').classList.add('hidden');
+      $('resultCard').classList.remove('hidden');
+
+      const isOther = r.is_other;
+      $('verdictBadge').textContent = isOther ? '⚠️ 拒识 / 暂未识别' : '✅ 识别成功';
+      $('verdictBadge').className = isOther
+        ? 'text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800'
+        : 'text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800';
+      $('verdictTime').textContent = `${r.elapsed_ms ?? '-'} ms · ${r.engine === 'fastapi-onnx-cpu' ? 'FastAPI CPU' : 'Web WASM'}`;
+      $('verdictTitle').textContent = r.label_zh;
+      $('verdictSci').textContent = (!isOther && r.encyclopedia) ? r.encyclopedia.sci : '超出 20 类范围或置信度不足';
+      $('verdictConf').textContent = ((r.confidence || 0) * 100).toFixed(1) + '%';
+      $('verdictConf').className = `text-2xl font-bold font-mono tabular-nums ${isOther ? 'text-amber-600' : 'text-emerald-600'}`;
+
+      if (isOther && r.reason) {
+        $('rejectBanner').textContent = '判定原因：' + r.reason;
+        $('rejectBanner').classList.remove('hidden');
+      } else {
+        $('rejectBanner').classList.add('hidden');
+      }
+
+      $('top5List').innerHTML = (r.top5 || []).map((item, idx) => {
+        const pct = (item.prob * 100).toFixed(1);
+        const barColor = item.is_negative ? 'bg-amber-400' : (idx === 0 ? 'bg-emerald-500' : 'bg-sky-400');
+        return `
+          <div class="space-y-1">
+            <div class="flex justify-between text-xs">
+              <span class="font-medium text-slate-800">${idx + 1}. ${item.zh} ${item.is_negative ? '<span class="text-amber-600">(负类)</span>' : ''}</span>
+              <span class="font-mono tabular-nums text-slate-600">${pct}%</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+              <div class="h-full rounded-full ${barColor}" style="width:${Math.max(1, Number(pct))}%"></div>
+            </div>
+          </div>`;
+      }).join('');
+
+      const enc = r.encyclopedia || (!isOther && classesSpec ? classesSpec.classes.find(c => c.id === r.label) : null);
+      if (enc && enc.family) {
+        $('encycCard').classList.remove('hidden');
+        $('encycFamily').textContent = enc.family;
+        $('encycBloom').textContent = enc.bloom;
+        $('encycHabitat').textContent = enc.habitat;
+        $('encycFeatures').textContent = enc.features;
+        $('encycSimilar').textContent = enc.similar;
+      } else {
+        $('encycCard').classList.add('hidden');
+      }
+    }
+
+    function renderEncyclopedia(query) {
+      if (!classesSpec) return;
+      const q = query.trim().toLowerCase();
+      const plants = classesSpec.classes.filter(c => !String(c.sci || '').startsWith('__') &&
+        (!q || c.zh.includes(q) || c.sci.toLowerCase().includes(q) || (c.family || '').includes(q)));
+      $('encycGrid').innerHTML = plants.map(p => `
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 hover:border-emerald-400 transition">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h3 class="font-bold text-slate-900">${p.zh}</h3>
+              <p class="text-xs italic text-slate-500">${p.sci}</p>
+            </div>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 whitespace-nowrap">${p.family}</span>
+          </div>
+          <p class="text-xs text-slate-600 leading-relaxed">${p.features}</p>
+          <div class="pt-2 border-t border-slate-100 text-[11px] text-slate-500 space-y-0.5">
+            <div>🌸 ${p.bloom}</div>
+            <div>🔎 易混：${p.similar}</div>
+          </div>
+        </div>`).join('');
+    }
+
+    function getHistory() {
+      try { return JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); } catch { return []; }
+    }
+    function saveHistory(r, fileName) {
+      const list = getHistory();
+      list.unshift({
+        time: new Date().toLocaleString('zh-CN'),
+        file: fileName,
+        label: r.label_zh,
+        confidence: ((r.confidence || 0) * 100).toFixed(1) + '%',
+        is_other: r.is_other,
+        ms: r.elapsed_ms ?? '-'
+      });
+      localStorage.setItem(HIST_KEY, JSON.stringify(list.slice(0, 100)));
+      updateHistCount();
+    }
+    function updateHistCount() {
+      $('histCount').textContent = getHistory().length;
+    }
+    function renderHistory() {
+      const list = getHistory();
+      if (!list.length) {
+        $('histList').innerHTML = '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">暂无识别记录，先去「拍照识别」试一张吧～</div>';
+        return;
+      }
+      $('histList').innerHTML = list.map(it => `
+        <div class="bg-white rounded-xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div>
+            <span class="font-bold text-sm ${it.is_other ? 'text-amber-700' : 'text-emerald-700'}">${it.label}</span>
+            <span class="text-slate-400 ml-2">${it.file}</span>
+          </div>
+          <div class="flex items-center gap-3 font-mono text-slate-600">
+            <span>置信度 ${it.confidence}</span>
+            <span>${it.ms} ms</span>
+            <span class="text-slate-400">${it.time}</span>
+          </div>
+        </div>`).join('');
+    }
+
+    // Event bindings
+    $('btnPick').onclick = () => $('fileInput').click();
+    $('btnCam').onclick = () => $('camInput').click();
+    $('dropZone').onclick = () => $('fileInput').click();
+    $('fileInput').onchange = e => handleFile(e.target.files[0]);
+    $('camInput').onchange = e => handleFile(e.target.files[0]);
+    $('dropZone').ondragover = e => { e.preventDefault(); $('dropZone').classList.add('drop-active'); };
+    $('dropZone').ondragleave = () => $('dropZone').classList.remove('drop-active');
+    $('dropZone').ondrop = e => {
+      e.preventDefault(); $('dropZone').classList.remove('drop-active');
+      handleFile(e.dataTransfer.files[0]);
+    };
+    $('searchEncyc').oninput = e => renderEncyclopedia(e.target.value);
+    $('btnClearHist').onclick = () => { localStorage.removeItem(HIST_KEY); updateHistCount(); renderHistory(); };
+    $('btnExportCsv').onclick = () => {
+      const list = getHistory();
+      if (!list.length) return alert('暂无记录可导出');
+      const header = '时间,文件名,识别结果,置信度,耗时ms\n';
+      const rows = list.map(i => `"${i.time}","${i.file}","${i.label}","${i.confidence}","${i.ms}"`).join('\n');
+      const blob = new Blob(['\uFEFF' + header + rows], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'plantlens_history.csv';
+      a.click();
+    };
+
+    init();
+  </script>
+</body>
+</html>

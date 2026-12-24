@@ -1,0 +1,36 @@
+[Unit]
+Description=PlantLens inference API (ONNX Runtime, CPU)
+Documentation=file:///opt/plantlens/部署文档.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=plantlens
+Group=plantlens
+WorkingDirectory=/opt/plantlens/api
+Environment=PLANTLENS_MODEL=/opt/plantlens/api/model/mobilenetv3_int8.onnx
+Environment=PLANTLENS_CLASSES=/opt/plantlens/api/classes.json
+Environment=PLANTLENS_THRESHOLD=0.6
+Environment=PLANTLENS_THREADS=2
+Environment=PLANTLENS_QUEUE=4
+Environment=PLANTLENS_QUEUE_WAIT=3
+Environment=PLANTLENS_FAIL_FAST=0
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/plantlens/venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1
+# --workers 1 是刻意的：每个 worker 都会独立加载一份 onnx，2 核 4 GB 白吃内存
+Restart=on-failure
+RestartSec=3
+# 硬上限：内存爆了就让 systemd 杀掉并按 on-failure 重启，而不是拖垮整机
+MemoryMax=2500M
+MemoryHigh=2000M
+# 只读系统 + 私有 /tmp，降低被上传内容利用的面
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/plantlens/api/feedback /opt/plantlens/api/logs
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

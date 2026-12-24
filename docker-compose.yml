@@ -1,0 +1,10 @@
+services:
+  plantlens:
+    build: .
+    container_name: plantlens
+    ports:
+      - "8000:8000"
+    environment:
+      - PLANTLENS_THREADS=2
+      - PLANTLENS_THRESHOLD=0.6
+    restart: unless-stopped

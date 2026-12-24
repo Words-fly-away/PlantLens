@@ -321,5 +321,103 @@ class TestSecurityAndAbuseProtection(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
 
 
+class TestPhase2AuthRBACAndAdmin(unittest.TestCase):
+    """6. Phase 2 邀请制鉴权、RBAC 越权拦截、人工审核、词条维护、模型热切换与审计测试（14 条）"""
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db = PlantLensDB(Path(self.tmpdir.name) / "p2.db")
+        self.db.seed_default_users()
+        self.orig_db = api_main.db
+        api_main.db = self.db
+
+    def tearDown(self):
+        api_main.db = self.orig_db
+        self.tmpdir.cleanup()
+
+    def _login(self, username: str, password: str) -> str:
+        res = api_main.login({"username": username, "password": password})
+        self.assertIsInstance(res, dict)
+        return "Bearer " + res["access_token"]
+
+    def test_43_default_21_users_seeded(self):
+        users = self.db.list_users()
+        self.assertEqual(len(users), 21)  # 1 admin + 20 testers
+
+    def test_44_admin_login_succeeds(self):
+        auth = self._login("admin", "PlantLens2026!")
+        me = api_main.auth_me(authorization=auth)
+        self.assertEqual(me["username"], "admin")
+        self.assertEqual(me["role"], "admin")
+
+    def test_45_tester_login_succeeds_with_user_role(self):
+        auth = self._login("tester01", "Invite2026!")
+        me = api_main.auth_me(authorization=auth)
+        self.assertEqual(me["role"], "user")
+
+    def test_46_wrong_password_rejected_401(self):
+        r = api_main.login({"username": "admin", "password": "wrong"})
+        self.assertEqual(r.status_code, 401)
+
+    def test_47_unauthenticated_admin_feedbacks_rejected_401(self):
+        r = api_main.admin_list_feedbacks(status=None, authorization=None)
+        self.assertEqual(r.status_code, 401)
+
+    def test_48_forged_jwt_rejected_401(self):
+        r = api_main.admin_list_feedbacks(status=None, authorization="Bearer fake.jwt.token")
+        self.assertEqual(r.status_code, 401)
+
+    def test_49_normal_user_blocked_from_admin_feedbacks_403(self):
+        user_auth = self._login("tester01", "Invite2026!")
+        r = api_main.admin_list_feedbacks(status=None, authorization=user_auth)
+        self.assertEqual(r.status_code, 403)
+
+    def test_50_normal_user_blocked_from_model_switch_403(self):
+        user_auth = self._login("tester01", "Invite2026!")
+        r = api_main.admin_switch_model({"name": "efficientnet_b0_fp16.onnx"}, authorization=user_auth)
+        self.assertEqual(r.status_code, 403)
+
+    def test_51_normal_user_blocked_from_audit_logs_403(self):
+        user_auth = self._login("tester01", "Invite2026!")
+        r = api_main.admin_audit(limit=10, authorization=user_auth)
+        self.assertEqual(r.status_code, 403)
+
+    def test_52_admin_feedback_approve_and_audit_logged(self):
+        admin_auth = self._login("admin", "PlantLens2026!")
+        fb = self.db.add_feedback("cat.jpg", "非目标动物", note="这是一只猫")
+        res = api_main.admin_review_feedback(
+            fb["id"], {"decision": "approved", "comment": "确认非植物，纳入负类候选"}, authorization=admin_auth
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["item"]["status"], "approved")
+        self.assertEqual(res["item"]["reviewer"], "admin")
+        logs = api_main.admin_audit(limit=10, authorization=admin_auth)["items"]
+        self.assertTrue(any(l["action"] == "review_approved" for l in logs))
+
+    def test_53_admin_feedback_invalid_decision_rejected_400(self):
+        admin_auth = self._login("admin", "PlantLens2026!")
+        fb = self.db.add_feedback("x.jpg", "银杏")
+        r = api_main.admin_review_feedback(fb["id"], {"decision": "delete_all"}, authorization=admin_auth)
+        self.assertEqual(r.status_code, 400)
+
+    def test_54_admin_list_models_and_hot_switch(self):
+        admin_auth = self._login("admin", "PlantLens2026!")
+        models = api_main.admin_list_models(authorization=admin_auth)
+        self.assertGreaterEqual(len(models["available"]), 1)
+        sw = api_main.admin_switch_model({"name": models["current"]}, authorization=admin_auth)
+        self.assertTrue(sw["ok"])
+        self.assertEqual(sw["current"], models["current"])
+
+    def test_55_admin_switch_nonexistent_model_rejected_400(self):
+        admin_auth = self._login("admin", "PlantLens2026!")
+        r = api_main.admin_switch_model({"name": "../evil.onnx"}, authorization=admin_auth)
+        self.assertEqual(r.status_code, 400)
+
+    def test_56_admin_list_users_returns_21(self):
+        admin_auth = self._login("admin", "PlantLens2026!")
+        out = api_main.admin_users(authorization=admin_auth)
+        self.assertEqual(len(out["items"]), 21)
+
+
 if __name__ == "__main__":
     unittest.main()

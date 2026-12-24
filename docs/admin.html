@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PlantLens · 人工审核与管理后台</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col">
+  <header class="sticky top-0 z-20 bg-white/90 backdrop-blur border-b border-slate-200">
+    <div class="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <a href="./index.html" class="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold">🌿</a>
+        <div>
+          <span class="font-bold text-base">PlantLens 管理后台</span>
+          <span class="hidden sm:inline text-xs text-slate-500 ml-1.5">人工审核通道 · 词条维护 · 模型热切换 · 审计日志</span>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 text-xs">
+        <span id="userBadge" class="hidden px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-medium"></span>
+        <button id="btnLogout" class="hidden px-2.5 py-1 rounded-lg border border-slate-300 hover:bg-slate-100">退出登录</button>
+        <a href="./index.html" class="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700">← 返回识图主页</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl w-full mx-auto px-4 py-6 flex-1">
+    <!-- Login View -->
+    <section id="loginView" class="max-w-md mx-auto mt-10 bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-xs">
+      <div>
+        <h1 class="text-lg font-bold text-slate-900">🔐 管理员登录</h1>
+        <p class="text-xs text-slate-500 mt-1">人工审核、词条热编辑与模型切换受 RBAC 鉴权保护（JWT 有效期 2 小时）。</p>
+      </div>
+      <div id="apiWarn" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+        当前处于纯静态托管环境（GitHub Pages），管理后台需要连接 FastAPI 后端（如本地 <code>http://localhost:8000/admin.html</code>）才能执行持久化审核与热切换。
+      </div>
+      <form id="loginForm" class="space-y-3">
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">管理员账号</label>
+          <input id="uInput" type="text" required placeholder="admin"
+                 class="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:border-emerald-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">密码</label>
+          <input id="pInput" type="password" required placeholder="请输入密码"
+                 class="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:border-emerald-500" />
+        </div>
+        <div id="loginErr" class="hidden text-xs text-rose-600"></div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm transition">
+          登录管理后台
+        </button>
+      </form>
+      <div class="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+        <span>课程验收默认账号：<code>admin</code> / <code>PlantLens2026!</code></span>
+        <button id="btnFillDemo" type="button" class="text-emerald-700 font-medium hover:underline">一键填入</button>
+      </div>
+    </section>
+
+    <!-- Admin Dashboard -->
+    <section id="adminView" class="hidden space-y-5">
+      <!-- Tabs -->
+      <div class="inline-flex p-1 rounded-xl bg-slate-200/70 text-sm font-medium overflow-x-auto max-w-full">
+        <button data-tab="review" class="atab px-3.5 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs">✅ 人工审核通道</button>
+        <button data-tab="classes" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">📖 词条热维护</button>
+        <button data-tab="models" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">🔄 模型热切换</button>
+        <button data-tab="audit" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">🛡️ 审计与邀请账号</button>
+      </div>
+
+      <!-- Tab 1: Feedback Review -->
+      <div id="panel-review" class="space-y-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2 text-xs">
+            <span class="font-semibold text-slate-700">筛选状态：</span>
+            <select id="fbFilter" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white">
+              <option value="candidate_pool">待人工审核（候选池）</option>
+              <option value="approved">已审核通过</option>
+              <option value="rejected">已驳回</option>
+              <option value="">全部记录</option>
+            </select>
+            <button id="btnReloadFb" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white hover:bg-slate-900">刷新列表</button>
+          </div>
+          <span id="fbSummary" class="text-xs text-slate-500"></span>
+        </div>
+        <div id="fbList" class="space-y-3"></div>
+      </div>
+
+      <!-- Tab 2: Encyclopedia Editor -->
+      <div id="panel-classes" class="hidden space-y-3">
+        <div class="text-xs text-slate-500">修改后实时写回 <code>api/classes.json</code> 与前端图鉴，无需重启服务。</div>
+        <div id="clsEditorList" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+      </div>
+
+      <!-- Tab 3: Model Hot-Switch -->
+      <div id="panel-models" class="hidden space-y-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="font-semibold text-slate-900">当前在线推理模型</h2>
+              <p id="curModelName" class="text-sm font-mono text-emerald-700 mt-1">-</p>
+            </div>
+            <button id="btnReloadModels" class="px-3 py-1.5 text-xs rounded-lg border border-slate-300 hover:bg-slate-100">刷新模型列表</button>
+          </div>
+          <p class="text-xs text-slate-500">支持 5 分钟内热切换与一键回滚：切换前会自动执行冒烟校验，失败时原模型不受影响。</p>
+          <div id="modelList" class="space-y-2 pt-2"></div>
+        </div>
+      </div>
+
+      <!-- Tab 4: Audit & Users -->
+      <div id="panel-audit" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="font-semibold text-sm">🛡️ 管理员操作审计日志</h2>
+            <button id="btnReloadAudit" class="text-xs text-emerald-700 hover:underline">刷新</button>
+          </div>
+          <div id="auditList" class="space-y-2 max-h-[420px] overflow-y-auto text-xs"></div>
+        </div>
+        <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <h2 class="font-semibold text-sm">👥 邀请制账号清单（20 个内测 + 管理员）</h2>
+          <div id="userList" class="space-y-1.5 max-h-[420px] overflow-y-auto text-xs"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const TOKEN_KEY = 'plantlens_admin_jwt';
+    const $ = id => document.getElementById(id);
+
+    function getToken() { return localStorage.getItem(TOKEN_KEY) || ''; }
+    async function apiFetch(url, opts = {}) {
+      const headers = Object.assign({ 'Authorization': 'Bearer ' + getToken() }, opts.headers || {});
+      const resp = await fetch(url, { ...opts, headers });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 401) {
+        localStorage.removeItem(TOKEN_KEY);
+        showLogin('登录已过期或未授权，请重新登录');
+        throw new Error(data.message || 'Unauthorized');
+      }
+      if (!resp.ok) throw new Error(data.message || `HTTP ${resp.status}`);
+      return data;
+    }
+
+    function showLogin(msg) {
+      $('loginView').classList.remove('hidden');
+      $('adminView').classList.add('hidden');
+      $('userBadge').classList.add('hidden');
+      $('btnLogout').classList.add('hidden');
+      if (msg) { $('loginErr').textContent = msg; $('loginErr').classList.remove('hidden'); }
+    }
+
+    async function showAdmin(user) {
+      $('loginView').classList.add('hidden');
+      $('adminView').classList.remove('hidden');
+      $('userBadge').textContent = `👤 ${user.username} (${user.role})`;
+      $('userBadge').classList.remove('hidden');
+      $('btnLogout').classList.remove('hidden');
+      await loadFeedbacks();
+    }
+
+    // Tabs
+    document.querySelectorAll('.atab').forEach(btn => {
+      btn.onclick = () => {
+        const t = btn.dataset.tab;
+        document.querySelectorAll('.atab').forEach(b => {
+          b.className = b === btn
+            ? 'atab px-3.5 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs'
+            : 'atab px-3.5 py-1.5 rounded-lg text-slate-600';
+        });
+        ['review', 'classes', 'models', 'audit'].forEach(p => $('panel-' + p).classList.toggle('hidden', p !== t));
+        if (t === 'review') loadFeedbacks();
+        if (t === 'classes') loadClassesEditor();
+        if (t === 'models') loadModels();
+        if (t === 'audit') loadAuditAndUsers();
+      };
+    });
+
+    async function loadFeedbacks() {
+      const status = $('fbFilter').value;
+      const qs = status ? '?status=' + encodeURIComponent(status) : '';
+      const data = await apiFetch('/admin/feedbacks' + qs);
+      const items = data.items || [];
+      $('fbSummary').textContent = `共 ${items.length} 条记录`;
+      if (!items.length) {
+        $('fbList').innerHTML = '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">当前筛选状态下暂无用户纠错反馈</div>';
+        return;
+      }
+      const badgeMap = {
+        candidate_pool: ['待人工审核', 'bg-amber-100 text-amber-800'],
+        approved: ['已通过入库', 'bg-emerald-100 text-emerald-800'],
+        rejected: ['已驳回', 'bg-rose-100 text-rose-800'],
+      };
+      $('fbList').innerHTML = items.map(it => {
+        const [btxt, bcls] = badgeMap[it.status] || [it.status, 'bg-slate-100 text-slate-700'];
+        return `
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-semibold px-2 py-0.5 rounded-full ${bcls}">${btxt}</span>
+                <span class="font-bold text-slate-900">建议类别：${it.suggested_label}</span>
+                <span class="text-xs font-mono text-slate-500">图片：${it.image_id}</span>
+              </div>
+              <span class="text-xs font-mono text-slate-400">${(it.created_at || '').replace('T', ' ')}</span>
+            </div>
+            ${it.note ? `<p class="text-xs text-slate-600 bg-slate-50 p-2.5 rounded-lg">用户备注：${it.note}</p>` : ''}
+            ${it.reviewer ? `<p class="text-xs text-slate-500">审核记录：<b>${it.reviewer}</b> 于 ${(it.reviewed_at || '').replace('T', ' ')} 批注「${it.review_comment || '无'}」</p>` : ''}
+            <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+              <input id="cmt-${it.id}" type="text" placeholder="填写审核意见（可选）" value="${it.review_comment || ''}"
+                     class="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs rounded-lg border border-slate-300" />
+              <button onclick="reviewItem('${it.id}','approved')" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white">✅ 通过入库</button>
+              <button onclick="reviewItem('${it.id}','rejected')" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-600 hover:bg-rose-700 text-white">❌ 驳回</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    window.reviewItem = async (id, decision) => {
+      const comment = ($('cmt-' + id) || {}).value || '';
+      try {
+        await apiFetch(`/admin/feedbacks/${encodeURIComponent(id)}/review`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ decision, comment }),
+        });
+        await loadFeedbacks();
+      } catch (e) { alert('操作失败：' + e.message); }
+    };
+
+    async function loadClassesEditor() {
+      const spec = await (await fetch('/classes')).json();
+      const plants = (spec.classes || []).filter(c => !String(c.sci || '').startsWith('__'));
+      $('clsEditorList').innerHTML = plants.map(p => `
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 text-xs">
+          <div class="flex justify-between items-center">
+            <span class="font-bold text-sm text-slate-900">${p.id}. ${p.zh} <span class="font-normal italic text-slate-500">${p.sci}</span></span>
+            <button onclick="saveClass(${p.id})" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700">保存词条</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <input id="c-fam-${p.id}" value="${(p.family || '').replace(/"/g, '&quot;')}" placeholder="科属" class="px-2 py-1 rounded border border-slate-300" />
+            <input id="c-blm-${p.id}" value="${(p.bloom || '').replace(/"/g, '&quot;')}" placeholder="花期" class="px-2 py-1 rounded border border-slate-300" />
+          </div>
+          <textarea id="c-fea-${p.id}" rows="2" class="w-full px-2 py-1 rounded border border-slate-300" placeholder="形态特征">${p.features || ''}</textarea>
+          <input id="c-sim-${p.id}" value="${(p.similar || '').replace(/"/g, '&quot;')}" placeholder="易混物种" class="w-full px-2 py-1 rounded border border-slate-300" />
+        </div>`).join('');
+    }
+
+    window.saveClass = async (id) => {
+      try {
+        await apiFetch(`/admin/classes/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            family: $('c-fam-' + id).value,
+            bloom: $('c-blm-' + id).value,
+            features: $('c-fea-' + id).value,
+            similar: $('c-sim-' + id).value,
+          }),
+        });
+        alert('✅ 词条已热更新生效！');
+      } catch (e) { alert('保存失败：' + e.message); }
+    };
+
+    async function loadModels() {
+      const data = await apiFetch('/admin/models');
+      $('curModelName').textContent = data.current;
+      $('modelList').innerHTML = (data.available || []).map(m => {
+        const active = m.name === data.current;
+        return `
+          <div class="flex items-center justify-between p-3 rounded-xl border ${active ? 'border-emerald-400 bg-emerald-50/50' : 'border-slate-200 bg-slate-50'} text-xs">
+            <div>
+              <span class="font-mono font-semibold text-slate-900">${m.name}</span>
+              <span class="text-slate-500 ml-2">${m.size_mb} MB</span>
+            </div>
+            ${active
+              ? '<span class="px-2.5 py-1 rounded-full bg-emerald-600 text-white font-medium">当前使用中</span>'
+              : `<button onclick="switchModel('${m.name}')" class="px-3 py-1 rounded-lg bg-slate-800 text-white hover:bg-slate-900">切换到此版本</button>`}
+          </div>`;
+      }).join('');
+    }
+
+    window.switchModel = async (name) => {
+      try {
+        const r = await apiFetch('/admin/models/switch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        });
+        alert(`✅ 已热切换至 ${r.current}（耗时 ${r.load_ms} ms）`);
+        await loadModels();
+      } catch (e) { alert('切换失败：' + e.message); }
+    };
+
+    async function loadAuditAndUsers() {
+      const [aud, usr] = await Promise.all([apiFetch('/admin/audit?limit=100'), apiFetch('/admin/users')]);
+      $('auditList').innerHTML = (aud.items || []).map(a => `
+        <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-100 flex justify-between gap-2">
+          <div><b class="text-slate-800">${a.actor}</b> · <span class="font-mono text-emerald-700">${a.action}</span> · <span class="text-slate-600">${a.target}</span> ${a.detail ? `<span class="text-slate-400">(${a.detail})</span>` : ''}</div>
+          <span class="font-mono text-slate-400 whitespace-nowrap">${(a.created_at || '').replace('T', ' ')}</span>
+        </div>`).join('') || '<div class="text-slate-400 py-4 text-center">暂无审计日志</div>';
+
+      $('userList').innerHTML = (usr.items || []).map(u => `
+        <div class="px-2.5 py-1.5 rounded-lg bg-slate-50 flex items-center justify-between">
+          <div><span class="font-mono font-semibold">${u.username}</span> <span class="text-slate-500 ml-1">${u.display_name}</span></div>
+          <span class="px-2 py-0.5 rounded-full ${u.role === 'admin' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">${u.role}</span>
+        </div>`).join('');
+    }
+
+    $('btnFillDemo').onclick = () => { $('uInput').value = 'admin'; $('pInput').value = 'PlantLens2026!'; };
+    $('btnReloadFb').onclick = loadFeedbacks;
+    $('fbFilter').onchange = loadFeedbacks;
+    $('btnReloadModels').onclick = loadModels;
+    $('btnReloadAudit').onclick = loadAuditAndUsers;
+    $('btnLogout').onclick = () => { localStorage.removeItem(TOKEN_KEY); showLogin(); };
+
+    $('loginForm').onsubmit = async (e) => {
+      e.preventDefault();
+      $('loginErr').classList.add('hidden');
+      try {
+        const resp = await fetch('/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: $('uInput').value.trim(), password: $('pInput').value }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.message || '登录失败');
+        if (data.user.role !== 'admin') throw new Error('该账号是普通内测用户，无管理后台权限（403）');
+        localStorage.setItem(TOKEN_KEY, data.access_token);
+        await showAdmin(data.user);
+      } catch (err) {
+        $('loginErr').textContent = err.message;
+        $('loginErr').classList.remove('hidden');
+      }
+    };
+
+    // Init check
+    (async () => {
+      try {
+        const h = await fetch('/health', { signal: AbortSignal.timeout(1500) });
+        if (!h.ok) throw new Error();
+      } catch (_) {
+        $('apiWarn').classList.remove('hidden');
+      }
+      if (getToken()) {
+        try {
+          const me = await apiFetch('/auth/me');
+          if (me.role === 'admin') return showAdmin(me);
+        } catch (_) {}
+      }
+      showLogin();
+    })();
+  </script>
+</body>
+</html>

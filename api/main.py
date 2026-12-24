@@ -1,16 +1,4 @@
-"""PlantLens 全栈推理服务（FastAPI + ONNX Runtime CPU + SQLite 持久化 + 静态前端托管）。
-
-| 方法   | 路径          | 说明 |
-|--------|---------------|------|
-| GET    | /             | Web 前端界面（托管 ../docs） |
-| GET    | /health       | 服务/模型状态、类别数、已运行秒数 |
-| GET    | /classes      | 返回 20 类植物百科与分类定义 |
-| POST   | /predict      | multipart `file` → Top-5 + 置信度 + 百科 + 拒识判定（自动落库） |
-| GET    | /history      | 分页检索识别历史（支持物种、关键词、起止日期筛选） |
-| DELETE | /history/{id} | 删除单条识别历史 |
-| POST   | /feedback     | 写入人工复核候选池（SQLite + JSONL，绝不自动进训练集） |
-| GET    | /stats        | 识别量、采纳/拒识率、平均耗时与日级趋势统计 |
-"""
+"""PlantLens 全栈推理服务 v2.2（FastAPI + ONNX Runtime + SQLite + 邀请制 JWT 鉴权 + 人工审核管理后台）。"""
 from __future__ import annotations
 
 import asyncio
@@ -20,20 +8,22 @@ import re
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, Query, UploadFile
+from fastapi import Body, FastAPI, File, Form, Header, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from auth import create_token, decode_token, verify_password
 from db import PlantLensDB
 from decision import decide as decide_output
-from model import ModelError, Predictor, resolve_model_path
+from model import ModelError, Predictor, list_available_models, resolve_model_path
 from preprocess import preprocess
 
 HERE = Path(__file__).resolve().parent
 DOCS_DIR = HERE.parent / "docs"
 MODEL_PATH = resolve_model_path(os.environ.get("PLANTLENS_MODEL"))
 CLASSES_PATH = Path(os.environ.get("PLANTLENS_CLASSES", HERE / "classes.json"))
+FRONTEND_ENCYC_PATH = DOCS_DIR / "data" / "encyclopedia.json"
 FEEDBACK_DIR = Path(os.environ.get("PLANTLENS_FEEDBACK", HERE / "feedback"))
 DB_PATH = Path(os.environ.get("PLANTLENS_DB", HERE / "data" / "plantlens.db"))
 THRESHOLD = float(os.environ.get("PLANTLENS_THRESHOLD", "0.6"))
@@ -41,7 +31,7 @@ QUEUE_LIMIT = int(os.environ.get("PLANTLENS_QUEUE", "4"))
 QUEUE_WAIT_S = float(os.environ.get("PLANTLENS_QUEUE_WAIT", "3"))
 MAX_BYTES = 10 * 1024 * 1024
 
-app = FastAPI(title="PlantLens API", version="2.1.0")
+app = FastAPI(title="PlantLens API", version="2.2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -51,6 +41,7 @@ app.add_middleware(
 
 predictor = Predictor(MODEL_PATH, CLASSES_PATH, threads=int(os.environ.get("PLANTLENS_THREADS", "2")))
 db = PlantLensDB(DB_PATH)
+db.seed_default_users()
 sem = asyncio.Semaphore(QUEUE_LIMIT)
 STARTED = time.time()
 
@@ -67,16 +58,35 @@ def _confidence_hint(conf: float, is_other: bool) -> str:
     return "较可能匹配：建议结合下方百科的形态特征与易混物种进行人工核对。"
 
 
+def _parse_auth(authorization: str | None) -> tuple[dict | None, JSONResponse | None]:
+    if not authorization or not authorization.startswith("Bearer "):
+        return None, JSONResponse(status_code=401, content={"error": "unauthorized", "message": "请先登录（缺少 Bearer Token）"})
+    payload = decode_token(authorization[7:].strip())
+    if not payload:
+        return None, JSONResponse(status_code=401, content={"error": "invalid_token", "message": "登录令牌无效或已过期，请重新登录"})
+    return payload, None
+
+
+def _require_admin(authorization: str | None) -> tuple[dict | None, JSONResponse | None]:
+    payload, err = _parse_auth(authorization)
+    if err is not None:
+        return None, err
+    if payload.get("role") != "admin":
+        return None, JSONResponse(status_code=403, content={"error": "forbidden", "message": "权限不足：仅管理员可访问此接口"})
+    return payload, None
+
+
+# ==================== 公共接口 ====================
 @app.get("/health")
 def health():
     body = {
         "status": "ok" if predictor.ready else "degraded",
-        "version": "2.1.0",
+        "version": "2.2.0",
         "model": {
-            "name": MODEL_PATH.name,
+            "name": predictor.model_path.name,
             "loaded": predictor.ready,
             "error": predictor.error,
-            "bytes": MODEL_PATH.stat().st_size if MODEL_PATH.exists() else 0,
+            "bytes": predictor.model_path.stat().st_size if predictor.model_path.exists() else 0,
         },
         "classes": len(CLASSES),
         "plant_classes": sum(1 for c in CLASSES.values() if not str(c.get("sci", "")).startswith("__")),
@@ -89,6 +99,33 @@ def health():
 @app.get("/classes")
 def get_classes():
     return SPEC
+
+
+@app.post("/auth/login")
+def login(payload: dict = Body(...)):
+    username = str(payload.get("username", "")).strip()
+    password = str(payload.get("password", ""))
+    if not username or not password:
+        return JSONResponse(status_code=400, content={"error": "invalid_input", "message": "用户名和密码不能为空"})
+    user = db.get_user(username)
+    if not user or not verify_password(password, user["password_hash"]):
+        return JSONResponse(status_code=401, content={"error": "bad_credentials", "message": "账号或密码错误"})
+    token = create_token(user["username"], user["role"])
+    db.add_audit_log(user["username"], "login", "auth", f"role={user['role']}")
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": 7200,
+        "user": {"username": user["username"], "role": user["role"], "display_name": user["display_name"]},
+    }
+
+
+@app.get("/auth/me")
+def auth_me(authorization: str | None = Header(default=None)):
+    payload, err = _parse_auth(authorization)
+    if err is not None:
+        return err
+    return {"username": payload["sub"], "role": payload["role"], "exp": payload["exp"]}
 
 
 @app.post("/predict")
@@ -151,10 +188,10 @@ async def predict(file: UploadFile = File(...)):
 
 @app.get("/history")
 def get_history(
-    label: str | None = Query(default=None, description="按中文物种名称筛选"),
-    q: str | None = Query(default=None, description="按文件名或物种关键词搜索"),
-    start_date: str | None = Query(default=None, description="起始日期 YYYY-MM-DD"),
-    end_date: str | None = Query(default=None, description="结束日期 YYYY-MM-DD"),
+    label: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    start_date: str | None = Query(default=None),
+    end_date: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ):
@@ -197,6 +234,113 @@ async def feedback(
 @app.get("/stats")
 def get_stats(days: int = Query(default=14, ge=1, le=90)):
     return db.stats(days=days)
+
+
+# ==================== 管理员后台接口（RBAC 保护） ====================
+@app.get("/admin/feedbacks")
+def admin_list_feedbacks(
+    status: str | None = Query(default=None),
+    authorization: str | None = Header(default=None),
+):
+    _, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    return {"items": db.list_feedbacks(status=status)}
+
+
+@app.post("/admin/feedbacks/{feedback_id}/review")
+def admin_review_feedback(
+    feedback_id: str,
+    payload: dict = Body(...),
+    authorization: str | None = Header(default=None),
+):
+    admin, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    decision = str(payload.get("decision", "")).strip()
+    comment = str(payload.get("comment", "")).strip()[:300] or None
+    if decision not in ("approved", "rejected"):
+        return JSONResponse(status_code=400, content={"error": "invalid_decision", "message": "decision 必须是 approved 或 rejected"})
+    updated = db.review_feedback(feedback_id, decision=decision, reviewer=admin["sub"], comment=comment)
+    if not updated:
+        return JSONResponse(status_code=404, content={"error": "not_found", "message": "未找到该反馈记录"})
+    db.add_audit_log(admin["sub"], f"review_{decision}", feedback_id, comment or updated.get("suggested_label"))
+    return {"ok": True, "item": updated}
+
+
+@app.put("/admin/classes/{class_id}")
+def admin_update_class(
+    class_id: int,
+    payload: dict = Body(...),
+    authorization: str | None = Header(default=None),
+):
+    admin, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    if class_id not in CLASSES:
+        return JSONResponse(status_code=404, content={"error": "not_found", "message": f"未找到类别 ID={class_id}"})
+    entry = CLASSES[class_id]
+    editable = ("family", "bloom", "features", "similar", "habitat")
+    changed = []
+    for k in editable:
+        if k in payload and isinstance(payload[k], str):
+            val = payload[k].strip()[:400]
+            if val:
+                entry[k] = val
+                changed.append(k)
+    if not changed:
+        return JSONResponse(status_code=400, content={"error": "no_changes", "message": "未提供有效可编辑字段"})
+    text = json.dumps(SPEC, ensure_ascii=False, indent=2)
+    CLASSES_PATH.write_text(text, encoding="utf-8")
+    if FRONTEND_ENCYC_PATH.parent.exists():
+        FRONTEND_ENCYC_PATH.write_text(text, encoding="utf-8")
+    db.add_audit_log(admin["sub"], "update_encyclopedia", f"class:{class_id}:{entry['zh']}", ",".join(changed))
+    return {"ok": True, "class": entry}
+
+
+@app.get("/admin/models")
+def admin_list_models(authorization: str | None = Header(default=None)):
+    _, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    return {"current": predictor.model_path.name, "available": list_available_models()}
+
+
+@app.post("/admin/models/switch")
+def admin_switch_model(
+    payload: dict = Body(...),
+    authorization: str | None = Header(default=None),
+):
+    admin, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    name = str(payload.get("name", "")).strip()
+    if not name:
+        return JSONResponse(status_code=400, content={"error": "invalid_input", "message": "请提供模型文件名"})
+    try:
+        res = predictor.switch_model(name)
+    except ModelError as exc:
+        return JSONResponse(status_code=400, content={"error": "switch_failed", "message": str(exc)})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse(status_code=500, content={"error": "switch_failed", "message": f"切换失败：{exc}"})
+    db.add_audit_log(admin["sub"], "switch_model", res["current"], f"from={res['previous']} ({res['load_ms']}ms)")
+    return {"ok": True, **res}
+
+
+@app.get("/admin/audit")
+def admin_audit(limit: int = Query(default=100, ge=1, le=300), authorization: str | None = Header(default=None)):
+    _, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    return {"items": db.list_audit_logs(limit=limit)}
+
+
+@app.get("/admin/users")
+def admin_users(authorization: str | None = Header(default=None)):
+    _, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    return {"items": db.list_users()}
 
 
 if DOCS_DIR.exists():

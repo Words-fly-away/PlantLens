@@ -1,4 +1,4 @@
-"""PlantLens 轻量级 SQLite 持久化层（零外部依赖，支持历史查询、反馈候选池与统计聚合）。"""
+"""PlantLens SQLite 持久化层（历史记录、反馈审核候选池、邀请制账号与操作审计日志）。"""
 from __future__ import annotations
 
 import json
@@ -9,6 +9,8 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from auth import hash_password
 
 
 class PlantLensDB:
@@ -27,59 +29,120 @@ class PlantLensDB:
         with self._lock, closing(self._connect()) as conn:
             with conn:
                 conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS predictions (
-                    id TEXT PRIMARY KEY,
-                    filename TEXT NOT NULL,
-                    label INTEGER NOT NULL,
-                    label_zh TEXT NOT NULL,
-                    confidence REAL NOT NULL,
-                    is_other INTEGER NOT NULL,
-                    reason TEXT,
-                    elapsed_ms REAL NOT NULL,
-                    top5_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_pred_created ON predictions(created_at);
-                CREATE INDEX IF NOT EXISTS idx_pred_label ON predictions(label_zh);
+                    """
+                    CREATE TABLE IF NOT EXISTS predictions (
+                        id TEXT PRIMARY KEY,
+                        filename TEXT NOT NULL,
+                        label INTEGER NOT NULL,
+                        label_zh TEXT NOT NULL,
+                        confidence REAL NOT NULL,
+                        is_other INTEGER NOT NULL,
+                        reason TEXT,
+                        elapsed_ms REAL NOT NULL,
+                        top5_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_pred_created ON predictions(created_at);
+                    CREATE INDEX IF NOT EXISTS idx_pred_label ON predictions(label_zh);
 
-                CREATE TABLE IF NOT EXISTS feedbacks (
-                    id TEXT PRIMARY KEY,
-                    prediction_id TEXT,
-                    image_id TEXT NOT NULL,
-                    suggested_label TEXT NOT NULL,
-                    note TEXT,
-                    status TEXT NOT NULL DEFAULT 'candidate_pool',
-                    created_at TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_fb_created ON feedbacks(created_at);
-                """
-            )
+                    CREATE TABLE IF NOT EXISTS feedbacks (
+                        id TEXT PRIMARY KEY,
+                        prediction_id TEXT,
+                        image_id TEXT NOT NULL,
+                        suggested_label TEXT NOT NULL,
+                        note TEXT,
+                        status TEXT NOT NULL DEFAULT 'candidate_pool',
+                        reviewer TEXT,
+                        review_comment TEXT,
+                        reviewed_at TEXT,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_fb_created ON feedbacks(created_at);
 
+                    CREATE TABLE IF NOT EXISTS users (
+                        username TEXT PRIMARY KEY,
+                        password_hash TEXT NOT NULL,
+                        role TEXT NOT NULL DEFAULT 'user',
+                        display_name TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS audit_logs (
+                        id TEXT PRIMARY KEY,
+                        actor TEXT NOT NULL,
+                        action TEXT NOT NULL,
+                        target TEXT NOT NULL,
+                        detail TEXT,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+                    """
+                )
+                # 兼容 Phase 1 旧库迁移：若缺少审核列则补齐
+                cols = {r["name"] for r in conn.execute("PRAGMA table_info(feedbacks)").fetchall()}
+                for col, ctype in [("reviewer", "TEXT"), ("review_comment", "TEXT"), ("reviewed_at", "TEXT")]:
+                    if col not in cols:
+                        conn.execute(f"ALTER TABLE feedbacks ADD COLUMN {col} {ctype}")
+
+    def seed_default_users(self, admin_password: str = "PlantLens2026!", tester_password: str = "Invite2026!") -> None:
+        """初始化 1 个管理员账号 + 20 个邀请制内测账号（已存在则跳过）。"""
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._lock, closing(self._connect()) as conn:
+            cnt = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            if cnt > 0:
+                return
+            admin_hash = hash_password(admin_password)
+            tester_hash = hash_password(tester_password)
+            rows = [("admin", admin_hash, "admin", "系统管理员", now)]
+            for i in range(1, 21):
+                rows.append((f"tester{i:02d}", tester_hash, "user", f"内测用户 {i:02d}", now))
+            with conn:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO users (username, password_hash, role, display_name, created_at) VALUES (?, ?, ?, ?, ?)",
+                    rows,
+                )
+
+    # ---------------- Users ----------------
+    def get_user(self, username: str) -> dict[str, Any] | None:
+        with self._lock, closing(self._connect()) as conn:
+            r = conn.execute(
+                "SELECT username, password_hash, role, display_name, created_at FROM users WHERE username = ?",
+                (username,),
+            ).fetchone()
+        return dict(r) if r else None
+
+    def list_users(self) -> list[dict[str, Any]]:
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT username, role, display_name, created_at FROM users ORDER BY role ASC, username ASC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---------------- Predictions ----------------
     def add_prediction(self, filename: str, result: dict[str, Any]) -> str:
         pid = str(uuid.uuid4())
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._lock, closing(self._connect()) as conn:
             with conn:
                 conn.execute(
-                """
-                INSERT INTO predictions
-                  (id, filename, label, label_zh, confidence, is_other, reason, elapsed_ms, top5_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    pid,
-                    filename or "upload.jpg",
-                    int(result.get("label", -1)),
-                    str(result.get("label_zh", "暂未识别")),
-                    float(result.get("confidence", 0.0)),
-                    1 if result.get("is_other") else 0,
-                    result.get("reason"),
-                    float(result.get("elapsed_ms", 0.0)),
-                    json.dumps(result.get("top5", []), ensure_ascii=False),
-                    now,
-                ),
-            )
+                    """
+                    INSERT INTO predictions
+                      (id, filename, label, label_zh, confidence, is_other, reason, elapsed_ms, top5_json, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        pid,
+                        filename or "upload.jpg",
+                        int(result.get("label", -1)),
+                        str(result.get("label_zh", "暂未识别")),
+                        float(result.get("confidence", 0.0)),
+                        1 if result.get("is_other") else 0,
+                        result.get("reason"),
+                        float(result.get("elapsed_ms", 0.0)),
+                        json.dumps(result.get("top5", []), ensure_ascii=False),
+                        now,
+                    ),
+                )
         return pid
 
     def list_predictions(
@@ -123,22 +186,21 @@ class PlantLensDB:
                 [*params, limit, offset],
             ).fetchall()
 
-        items = []
-        for r in rows:
-            items.append(
-                {
-                    "id": r["id"],
-                    "filename": r["filename"],
-                    "label": r["label"],
-                    "label_zh": r["label_zh"],
-                    "confidence": r["confidence"],
-                    "is_other": bool(r["is_other"]),
-                    "reason": r["reason"],
-                    "elapsed_ms": r["elapsed_ms"],
-                    "top5": json.loads(r["top5_json"]),
-                    "created_at": r["created_at"],
-                }
-            )
+        items = [
+            {
+                "id": r["id"],
+                "filename": r["filename"],
+                "label": r["label"],
+                "label_zh": r["label_zh"],
+                "confidence": r["confidence"],
+                "is_other": bool(r["is_other"]),
+                "reason": r["reason"],
+                "elapsed_ms": r["elapsed_ms"],
+                "top5": json.loads(r["top5_json"]),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
         return {"total": total, "limit": limit, "offset": offset, "items": items}
 
     def delete_prediction(self, pid: str) -> bool:
@@ -153,6 +215,7 @@ class PlantLensDB:
                 cur = conn.execute("DELETE FROM predictions")
                 return cur.rowcount
 
+    # ---------------- Feedbacks & Review ----------------
     def add_feedback(
         self, image_id: str, suggested_label: str, prediction_id: str | None = None, note: str | None = None
     ) -> dict[str, Any]:
@@ -161,12 +224,12 @@ class PlantLensDB:
         with self._lock, closing(self._connect()) as conn:
             with conn:
                 conn.execute(
-                """
-                INSERT INTO feedbacks (id, prediction_id, image_id, suggested_label, note, status, created_at)
-                VALUES (?, ?, ?, ?, ?, 'candidate_pool', ?)
-                """,
-                (fid, prediction_id, image_id, suggested_label, note, now),
-            )
+                    """
+                    INSERT INTO feedbacks (id, prediction_id, image_id, suggested_label, note, status, created_at)
+                    VALUES (?, ?, ?, ?, ?, 'candidate_pool', ?)
+                    """,
+                    (fid, prediction_id, image_id, suggested_label, note, now),
+                )
         return {
             "id": fid,
             "prediction_id": prediction_id,
@@ -177,6 +240,59 @@ class PlantLensDB:
             "at": now,
         }
 
+    def list_feedbacks(self, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        limit = max(1, min(200, int(limit)))
+        with self._lock, closing(self._connect()) as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM feedbacks WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+                    (status, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM feedbacks ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def review_feedback(self, fid: str, decision: str, reviewer: str, comment: str | None = None) -> dict[str, Any] | None:
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._lock, closing(self._connect()) as conn:
+            with conn:
+                cur = conn.execute(
+                    """
+                    UPDATE feedbacks
+                    SET status = ?, reviewer = ?, review_comment = ?, reviewed_at = ?
+                    WHERE id = ?
+                    """,
+                    (decision, reviewer, comment, now, fid),
+                )
+                if cur.rowcount == 0:
+                    return None
+            r = conn.execute("SELECT * FROM feedbacks WHERE id = ?", (fid,)).fetchone()
+        return dict(r) if r else None
+
+    # ---------------- Audit Logs ----------------
+    def add_audit_log(self, actor: str, action: str, target: str, detail: str | None = None) -> str:
+        aid = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._lock, closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    "INSERT INTO audit_logs (id, actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (aid, actor, action, target, detail, now),
+                )
+        return aid
+
+    def list_audit_logs(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ?",
+                (max(1, min(300, int(limit))),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---------------- Stats ----------------
     def stats(self, days: int = 14) -> dict[str, Any]:
         with self._lock, closing(self._connect()) as conn:
             row = conn.execute(
@@ -191,6 +307,7 @@ class PlantLensDB:
                 """
             ).fetchone()
             fb_total = conn.execute("SELECT COUNT(*) FROM feedbacks").fetchone()[0]
+            fb_pending = conn.execute("SELECT COUNT(*) FROM feedbacks WHERE status = 'candidate_pool'").fetchone()[0]
             by_species = conn.execute(
                 """
                 SELECT label_zh, COUNT(*) AS cnt, AVG(confidence) AS avg_conf
@@ -224,6 +341,7 @@ class PlantLensDB:
             "avg_confidence": round(float(row["avg_conf"] or 0.0), 4),
             "avg_elapsed_ms": round(float(row["avg_ms"] or 0.0), 1),
             "feedback_count": int(fb_total or 0),
+            "feedback_pending": int(fb_pending or 0),
             "by_species": [
                 {"label_zh": r["label_zh"], "count": int(r["cnt"]), "avg_confidence": round(float(r["avg_conf"] or 0.0), 4)}
                 for r in by_species

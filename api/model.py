@@ -1,4 +1,4 @@
-"""ONNX 推理单例（支持 EfficientNet-B0 / MobileNetV3，20 类植物 + 2 负类）。"""
+"""ONNX 推理单例（支持 20 类 EfficientNet-B0 / MobileNetV3 以及管理员热切换与回滚）。"""
 from __future__ import annotations
 
 import json
@@ -11,6 +11,7 @@ import numpy as np
 import onnxruntime as ort
 
 HERE = Path(__file__).resolve().parent
+MODEL_DIR = HERE / "model"
 
 DEFAULT_CANDIDATES = [
     "model/efficientnet_b0_fp16.onnx",
@@ -30,6 +31,15 @@ def resolve_model_path(explicit: str | Path | None) -> Path:
     return HERE / DEFAULT_CANDIDATES[0]
 
 
+def list_available_models() -> list[dict]:
+    if not MODEL_DIR.exists():
+        return []
+    out = []
+    for p in sorted(MODEL_DIR.glob("*.onnx")):
+        out.append({"name": p.name, "size_mb": round(p.stat().st_size / (1024 * 1024), 2), "bytes": p.stat().st_size})
+    return out
+
+
 class ModelError(RuntimeError):
     """模型不可用（缺失/损坏/维度不符），带可读原因。"""
 
@@ -47,6 +57,17 @@ class Predictor:
         self._lock = threading.Lock()
         self._load()
 
+    def _create_session(self, path: Path) -> tuple[ort.InferenceSession, str, tuple[int, int]]:
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = self.threads
+        so.inter_op_num_threads = 1
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        sess = ort.InferenceSession(str(path), sess_options=so, providers=["CPUExecutionProvider"])
+        iname = sess.get_inputs()[0].name
+        shape = sess.get_inputs()[0].shape
+        hw = int(shape[2]), int(shape[3])
+        return sess, iname, hw
+
     def _load(self) -> None:
         try:
             self.classes = json.loads(self.classes_path.read_text(encoding="utf-8"))["classes"]
@@ -55,29 +76,50 @@ class Predictor:
             self._on_fail()
             return
         if not self.model_path.exists():
-            self.error = f"模型文件不存在：{self.model_path}（请将 ONNX 模型放到 api/model/）"
+            self.error = f"模型文件不存在：{self.model_path}"
             self._on_fail()
             return
-        size = self.model_path.stat().st_size
-        if size < 1024:
-            self.error = f"模型文件只有 {size} B，疑似截断：{self.model_path}"
+        if self.model_path.stat().st_size < 1024:
+            self.error = f"模型文件过小疑似截断：{self.model_path}"
             self._on_fail()
             return
         try:
-            so = ort.SessionOptions()
-            so.intra_op_num_threads = self.threads
-            so.inter_op_num_threads = 1
-            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            self.session = ort.InferenceSession(str(self.model_path), sess_options=so, providers=["CPUExecutionProvider"])
-            self.input_name = self.session.get_inputs()[0].name
-            shape = self.session.get_inputs()[0].shape
-            self.input_hw = int(shape[2]), int(shape[3])
+            sess, iname, hw = self._create_session(self.model_path)
+            self.session = sess
+            self.input_name = iname
+            self.input_hw = hw
             self.loaded_at = time.time()
             self.error = None
         except Exception as exc:  # noqa: BLE001
             self.error = f"模型加载失败：{type(exc).__name__}: {exc}"
             self.session = None
             self._on_fail()
+
+    def switch_model(self, model_filename: str) -> dict:
+        """线程安全热切换模型；若新模型加载失败，保持原模型不变。"""
+        safe_name = Path(model_filename).name
+        if not safe_name.endswith(".onnx"):
+            raise ModelError("仅允许切换到 .onnx 模型文件")
+        target = MODEL_DIR / safe_name
+        if not target.exists():
+            raise ModelError(f"模型文件不存在：{safe_name}")
+        t0 = time.perf_counter()
+        sess, iname, hw = self._create_session(target)
+        # 冒烟校验一次，确保输入输出正常
+        sess.run(None, {iname: np.zeros((1, 3, hw[0], hw[1]), dtype=np.float32)})
+        with self._lock:
+            old_name = self.model_path.name
+            self.model_path = target
+            self.session = sess
+            self.input_name = iname
+            self.input_hw = hw
+            self.loaded_at = time.time()
+            self.error = None
+        return {
+            "previous": old_name,
+            "current": safe_name,
+            "load_ms": round((time.perf_counter() - t0) * 1000, 1),
+        }
 
     def _on_fail(self) -> None:
         if os.environ.get("PLANTLENS_FAIL_FAST", "0") == "1":
@@ -88,18 +130,14 @@ class Predictor:
         return self.session is not None
 
     def predict(self, batch: np.ndarray) -> np.ndarray:
-        if self.session is None:
-            raise ModelError(self.error or "模型未加载")
-        logits = self.session.run(None, {self.input_name: batch.astype(np.float32)})[0]
+        with self._lock:
+            sess = self.session
+            iname = self.input_name
+            err = self.error
+        if sess is None:
+            raise ModelError(err or "模型未加载")
+        logits = sess.run(None, {iname: batch.astype(np.float32)})[0]
         return _softmax(logits)
-
-    def topk(self, probs: np.ndarray, k: int = 5) -> list[dict]:
-        idx = np.argsort(-probs)[:k]
-        out = []
-        for i in idx:
-            cls = self.classes[int(i)] if int(i) < len(self.classes) else {"id": int(i), "zh": f"cls{i}", "sci": ""}
-            out.append({"id": int(i), "zh": cls.get("zh"), "sci": cls.get("sci"), "prob": round(float(probs[int(i)]), 4)})
-        return out
 
 
 def _softmax(x: np.ndarray) -> np.ndarray:

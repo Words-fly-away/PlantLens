@@ -67,6 +67,7 @@
         <button data-tab="classes" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">📖 词条热维护</button>
         <button data-tab="models" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">🔄 模型热切换</button>
         <button data-tab="audit" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">🛡️ 审计与邀请账号</button>
+        <button data-tab="reports" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">🚨 UGC 举报审核</button>
       </div>
 
       <!-- Tab 1: Feedback Review -->
@@ -123,6 +124,15 @@
           <div id="userList" class="space-y-1.5 max-h-[420px] overflow-y-auto text-xs"></div>
         </div>
       </div>
+
+      <!-- Tab 5: UGC Reports -->
+      <div id="panel-reports" class="hidden space-y-3">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 flex items-center justify-between text-xs">
+          <span class="font-semibold text-slate-700">社区公开观察与聊天消息举报审核</span>
+          <button id="btnReloadRep" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white">刷新举报列表</button>
+        </div>
+        <div id="repList" class="space-y-2.5"></div>
+      </div>
     </section>
   </main>
 
@@ -170,11 +180,12 @@
             ? 'atab px-3.5 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs'
             : 'atab px-3.5 py-1.5 rounded-lg text-slate-600';
         });
-        ['review', 'classes', 'models', 'audit'].forEach(p => $('panel-' + p).classList.toggle('hidden', p !== t));
+        ['review', 'classes', 'models', 'audit', 'reports'].forEach(p => $('panel-' + p).classList.toggle('hidden', p !== t));
         if (t === 'review') loadFeedbacks();
         if (t === 'classes') loadClassesEditor();
         if (t === 'models') loadModels();
         if (t === 'audit') loadAuditAndUsers();
+        if (t === 'reports') loadReports();
       };
     });
 
@@ -316,7 +327,36 @@
         </div>`).join('');
     }
 
+    async function loadReports() {
+      const data = await apiFetch('/admin/reports');
+      const items = data.items || [];
+      $('repList').innerHTML = items.length ? items.map(r => `
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div class="space-y-1">
+            <div>
+              <span class="px-2 py-0.5 rounded-full font-semibold ${r.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}">${r.status}</span>
+              <span class="font-mono ml-2 text-slate-700">${r.target_type}:${r.target_id.slice(0, 8)}</span>
+              <span class="ml-2 font-semibold text-rose-700">原因：${r.reason}</span>
+            </div>
+            <div class="text-slate-400">举报人：${r.reporter} · ${(r.created_at || '').replace('T', ' ')}</div>
+          </div>
+          <div class="flex gap-2">
+            <button onclick="handleRep('${r.id}','hide')" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium">🗑️ 下架隐藏内容</button>
+            <button onclick="handleRep('${r.id}','dismiss')" class="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800">忽略举报</button>
+          </div>
+        </div>`).join('') : '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-400">暂无社区举报记录</div>';
+    }
+    window.handleRep = async (id, action) => {
+      try {
+        await apiFetch(`/admin/reports/${encodeURIComponent(id)}/handle`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
+        });
+        await loadReports();
+      } catch (e) { alert(e.message); }
+    };
+
     $('btnFillDemo').onclick = () => { $('uInput').value = 'admin'; $('pInput').value = 'PlantLens2026!'; };
+    $('btnReloadRep').onclick = loadReports;
     $('btnReloadFb').onclick = loadFeedbacks;
     $('btnExportZip').onclick = async () => {
       try {

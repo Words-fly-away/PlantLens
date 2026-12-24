@@ -76,6 +76,41 @@ class PlantLensDB:
                         created_at TEXT NOT NULL
                     );
                     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+
+                    CREATE TABLE IF NOT EXISTS observations (
+                        id TEXT PRIMARY KEY,
+                        author TEXT NOT NULL,
+                        species TEXT NOT NULL,
+                        city TEXT NOT NULL,
+                        season TEXT NOT NULL,
+                        note TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'visible',
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_obs_created ON observations(created_at);
+
+                    CREATE TABLE IF NOT EXISTS chat_messages (
+                        id TEXT PRIMARY KEY,
+                        room_tag TEXT NOT NULL,
+                        author TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'visible',
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_chat_room ON chat_messages(room_tag, created_at);
+
+                    CREATE TABLE IF NOT EXISTS ugc_reports (
+                        id TEXT PRIMARY KEY,
+                        target_type TEXT NOT NULL,
+                        target_id TEXT NOT NULL,
+                        reporter TEXT NOT NULL,
+                        reason TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'pending',
+                        handler TEXT,
+                        handled_at TEXT,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_rep_created ON ugc_reports(created_at);
                     """
                 )
                 # 兼容旧库迁移：若缺少审核/原图/特征列则自动补齐
@@ -107,6 +142,25 @@ class PlantLensDB:
                     "INSERT OR IGNORE INTO users (username, password_hash, role, display_name, created_at) VALUES (?, ?, ?, ?, ?)",
                     rows,
                 )
+            # 预置 2 条示例公开观察与 2 条同好交流欢迎消息，开箱即有内容可演示
+            if conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == 0:
+                with conn:
+                    conn.executemany(
+                        "INSERT INTO observations (id, author, species, city, season, note, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'visible', ?)",
+                        [
+                            (str(uuid.uuid4()), "tester01", "银杏", "南昌", "秋季", "校园图书馆南侧银杏大道已经全黄，叶片扇形特征很清晰。", now),
+                            (str(uuid.uuid4()), "tester02", "荷花", "南昌", "夏季", "蛟桥园湖面荷花盛开，注意与浮水叶的睡莲区分。", now),
+                        ],
+                    )
+            if conn.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0] == 0:
+                with conn:
+                    conn.executemany(
+                        "INSERT INTO chat_messages (id, room_tag, author, content, status, created_at) VALUES (?, ?, ?, ?, 'visible', ?)",
+                        [
+                            (str(uuid.uuid4()), "#全部交流", "tester01", "欢迎来到 PlantLens 植物同好交流频道！按标签可匹配共同兴趣同好。", now),
+                            (str(uuid.uuid4()), "#银杏", "tester02", "秋天拍银杏逆光效果最好，大家可以分享各校区的打卡点～", now),
+                        ],
+                    )
 
     # ---------------- Users ----------------
     def get_user(self, username: str) -> dict[str, Any] | None:
@@ -345,6 +399,110 @@ class PlantLensDB:
                 (max(1, min(300, int(limit))),),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    # ---------------- F10 Observations ----------------
+    def add_observation(self, author: str, species: str, city: str, season: str, note: str) -> dict[str, Any]:
+        oid = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._lock, closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    "INSERT INTO observations (id, author, species, city, season, note, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'visible', ?)",
+                    (oid, author, species, city, season, note, now),
+                )
+        return {"id": oid, "author": author, "species": species, "city": city, "season": season, "note": note, "status": "visible", "created_at": now}
+
+    def list_observations(
+        self, species: str | None = None, city: str | None = None, season: str | None = None, limit: int = 60
+    ) -> list[dict[str, Any]]:
+        clauses = ["status = 'visible'"]
+        params: list[Any] = []
+        if species:
+            clauses.append("species = ?")
+            params.append(species)
+        if city:
+            clauses.append("city LIKE ?")
+            params.append(f"%{city}%")
+        if season:
+            clauses.append("season = ?")
+            params.append(season)
+        where = " WHERE " + " AND ".join(clauses)
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                f"SELECT * FROM observations{where} ORDER BY created_at DESC LIMIT ?",
+                [*params, max(1, min(200, int(limit)))],
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---------------- F11 Tag Chat ----------------
+    def add_chat_message(self, room_tag: str, author: str, content: str) -> dict[str, Any]:
+        mid = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._lock, closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    "INSERT INTO chat_messages (id, room_tag, author, content, status, created_at) VALUES (?, ?, ?, ?, 'visible', ?)",
+                    (mid, room_tag, author, content, now),
+                )
+        return {"id": mid, "room_tag": room_tag, "author": author, "content": content, "status": "visible", "created_at": now}
+
+    def list_chat_messages(self, room_tag: str | None = None, limit: int = 80) -> list[dict[str, Any]]:
+        with self._lock, closing(self._connect()) as conn:
+            if room_tag and room_tag != "#全部交流":
+                rows = conn.execute(
+                    "SELECT * FROM chat_messages WHERE status = 'visible' AND room_tag = ? ORDER BY created_at DESC LIMIT ?",
+                    (room_tag, max(1, min(200, int(limit)))),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM chat_messages WHERE status = 'visible' ORDER BY created_at DESC LIMIT ?",
+                    (max(1, min(200, int(limit))),),
+                ).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+    # ---------------- UGC Reports ----------------
+    def add_report(self, target_type: str, target_id: str, reporter: str, reason: str) -> dict[str, Any]:
+        rid = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._lock, closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    "INSERT INTO ugc_reports (id, target_type, target_id, reporter, reason, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+                    (rid, target_type, target_id, reporter, reason, now),
+                )
+        return {"id": rid, "target_type": target_type, "target_id": target_id, "reporter": reporter, "reason": reason, "status": "pending", "created_at": now}
+
+    def list_reports(self, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        with self._lock, closing(self._connect()) as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM ugc_reports WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+                    (status, max(1, min(200, int(limit)))),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM ugc_reports ORDER BY created_at DESC LIMIT ?",
+                    (max(1, min(200, int(limit))),),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def handle_report(self, report_id: str, action: str, handler: str) -> dict[str, Any] | None:
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._lock, closing(self._connect()) as conn:
+            r = conn.execute("SELECT * FROM ugc_reports WHERE id = ?", (report_id,)).fetchone()
+            if not r:
+                return None
+            new_status = "hidden_content" if action == "hide" else "dismissed"
+            with conn:
+                conn.execute(
+                    "UPDATE ugc_reports SET status = ?, handler = ?, handled_at = ? WHERE id = ?",
+                    (new_status, handler, now, report_id),
+                )
+                if action == "hide":
+                    tbl = "observations" if r["target_type"] == "observation" else "chat_messages"
+                    conn.execute(f"UPDATE {tbl} SET status = 'hidden' WHERE id = ?", (r["target_id"],))
+            updated = conn.execute("SELECT * FROM ugc_reports WHERE id = ?", (report_id,)).fetchone()
+        return dict(updated) if updated else None
 
     # ---------------- Stats ----------------
     def stats(self, days: int = 14) -> dict[str, Any]:

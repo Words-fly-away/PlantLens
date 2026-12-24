@@ -474,5 +474,90 @@ class TestPhase2AuthRBACAndAdmin(unittest.TestCase):
         self.assertEqual(r.status_code, 403)
 
 
+class TestPhase3CommunityAndUGC(unittest.TestCase):
+    """7. Phase 3 轻社交 F10 公开观察、F11 标签交流与 UGC 合规审核测试（12 条）"""
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db = PlantLensDB(Path(self.tmpdir.name) / "p3.db")
+        self.db.seed_default_users()
+        self.orig_db = api_main.db
+        api_main.db = self.db
+
+    def tearDown(self):
+        api_main.db = self.orig_db
+        self.tmpdir.cleanup()
+
+    def _login(self, u: str, p: str) -> str:
+        return "Bearer " + api_main.login({"username": u, "password": p})["access_token"]
+
+    def test_59_seeded_observations_exist(self):
+        items = api_main.list_observations(species=None, city=None, season=None, limit=60)["items"]
+        self.assertGreaterEqual(len(items), 2)
+
+    def test_60_create_and_filter_observation_by_species_and_season(self):
+        res = api_main.create_observation({"author": "u1", "species": "樱花", "city": "武汉", "season": "春季", "note": "樱花大道盛放"})
+        self.assertTrue(res["ok"])
+        filtered = api_main.list_observations(species="樱花", city="武汉", season="春季", limit=60)["items"]
+        self.assertEqual(len(filtered), 1)
+        self.assertEqual(filtered[0]["species"], "樱花")
+
+    def test_61_empty_observation_rejected_400(self):
+        r = api_main.create_observation({"author": "u1", "species": "", "note": ""})
+        self.assertEqual(r.status_code, 400)
+
+    def test_62_ugc_sensitive_word_blocked_in_observation_400(self):
+        r = api_main.create_observation({"author": "u1", "species": "杜鹃", "note": "这种花剧毒可食包治百病"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_63_post_and_list_chat_by_room_tag(self):
+        res = api_main.post_chat({"room_tag": "郁金香", "author": "u2", "content": "郁金香花展很美"})
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["item"]["room_tag"], "#郁金香")
+        msgs = api_main.list_chat(room_tag="#郁金香", limit=80)["items"]
+        self.assertEqual(len(msgs), 1)
+
+    def test_64_empty_chat_message_rejected_400(self):
+        r = api_main.post_chat({"room_tag": "#银杏", "author": "u2", "content": "   "})
+        self.assertEqual(r.status_code, 400)
+
+    def test_65_ugc_sensitive_word_blocked_in_chat_400(self):
+        r = api_main.post_chat({"room_tag": "#银杏", "author": "u2", "content": "加我私下交易代考"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_66_report_invalid_target_type_rejected_400(self):
+        r = api_main.report_ugc({"target_type": "user", "target_id": "123", "reason": "bad"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_67_normal_user_blocked_from_admin_reports_403(self):
+        user_auth = self._login("tester01", "Invite2026!")
+        r = api_main.admin_reports(status=None, authorization=user_auth)
+        self.assertEqual(r.status_code, 403)
+
+    def test_68_report_observation_and_admin_hide_removes_from_public_list(self):
+        obs = api_main.create_observation({"author": "baduser", "species": "月季", "city": "测试", "season": "春季", "note": "灌水内容"})["item"]
+        rep = api_main.report_ugc({"target_type": "observation", "target_id": obs["id"], "reporter": "tester01", "reason": "灌水广告"})["item"]
+        admin_auth = self._login("admin", "PlantLens2026!")
+        handled = api_main.admin_handle_report(rep["id"], {"action": "hide"}, authorization=admin_auth)
+        self.assertTrue(handled["ok"])
+        self.assertEqual(handled["item"]["status"], "hidden_content")
+        pub = api_main.list_observations(species="月季", city="测试", season="春季", limit=60)["items"]
+        self.assertEqual(len(pub), 0)
+
+    def test_69_report_chat_message_and_admin_dismiss(self):
+        msg = api_main.post_chat({"room_tag": "#荷花", "author": "u3", "content": "正常讨论荷花"})["item"]
+        rep = api_main.report_ugc({"target_type": "message", "target_id": msg["id"], "reporter": "u4", "reason": "误报"})["item"]
+        admin_auth = self._login("admin", "PlantLens2026!")
+        handled = api_main.admin_handle_report(rep["id"], {"action": "dismiss"}, authorization=admin_auth)
+        self.assertEqual(handled["item"]["status"], "dismissed")
+        msgs = api_main.list_chat(room_tag="#荷花", limit=80)["items"]
+        self.assertEqual(len(msgs), 1)
+
+    def test_70_admin_handle_report_invalid_action_rejected_400(self):
+        admin_auth = self._login("admin", "PlantLens2026!")
+        r = api_main.admin_handle_report("fake-id", {"action": "ban_all"}, authorization=admin_auth)
+        self.assertEqual(r.status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

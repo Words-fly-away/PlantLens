@@ -6,9 +6,11 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Version-v2.4.0-emerald" alt="Version" />
   <img src="https://img.shields.io/badge/Model-EfficientNet--B0-10b981" alt="Model" />
   <img src="https://img.shields.io/badge/20--Plant%20Top--1-91.83%25-brightgreen" alt="Top-1" />
   <img src="https://img.shields.io/badge/ONNX%20CPU-11.92%20ms-blue" alt="Latency" />
+  <img src="https://img.shields.io/badge/Tests-70%2F70%20Passed-success" alt="Tests" />
   <img src="https://img.shields.io/badge/License-MIT-slate" alt="License" />
 </p>
 
@@ -20,8 +22,12 @@
 - **双模式自动切换（零成本在线体验 + 全栈部署）**：
   - **GitHub Pages 在线版（`docs/`）**：浏览器通过 **ONNX Runtime Web (WASM)** 直接在本地执行推理，无需任何后端服务器；
   - **FastAPI 后端版（`api/`）**：CPU 单张推理仅 **11.92 ms**，支持并发限流、人工复核候选池与 Docker 一键部署。
-- **完整植物百科与本地历史**：每次识别输出 Top-5 概率、科属/花期/形态/易混物种辨析、安全提示，并支持本地历史记录与 CSV 导出。
-- **端到端可复现训练管线**：包含 iNaturalist CC 许可数据采集、拍摄者隔离划分、Colab GPU 一键训练 Notebook 与 ONNX fp16/fp32 导出脚本。
+- **完整功能闭环（F1–F11 全部落地）**：
+  - **识别与百科（F1–F4）**：拍照/拖拽上传、256×256 归一化、20 类识别 + 负类拒识、完整植物百科卡片与通俗置信度说明；
+  - **历史与统计（F5–F6）**：SQLite 持久化、按物种/关键词/日期筛选、单条删除、CSV 导出与日/物种统计看板；
+  - **视觉记忆库与增量微调闭环（F7–F8）**：纠错自动上传脱敏原图 → 管理员后台（`admin.html`，bcrypt + 2 小时 JWT + RBAC）看图审核 → **通过即刻入视觉记忆库生效**，并支持一键导出 Colab 增量微调 ZIP 包、词条热维护、模型热切换与审计日志；
+  - **同好社区与 UGC 合规（F10–F11）**：按物种/城市/季节标签发布与筛选公开观察、共同标签聊天室、敏感词自动拦截、一键举报/拉黑及后台下架审核。
+- **70 条自动化测试全绿通过**：运行 `python -m unittest tests/test_plantlens.py -v` 一键验证推理、拒识、持久化、RBAC 越权、视觉记忆库与 UGC 合规。
 
 ---
 

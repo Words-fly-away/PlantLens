@@ -35,7 +35,7 @@ QUEUE_LIMIT = int(os.environ.get("PLANTLENS_QUEUE", "4"))
 QUEUE_WAIT_S = float(os.environ.get("PLANTLENS_QUEUE_WAIT", "3"))
 MAX_BYTES = 10 * 1024 * 1024
 
-app = FastAPI(title="PlantLens API", version="2.3.0")
+app = FastAPI(title="PlantLens API", version="2.4.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -52,6 +52,14 @@ STARTED = time.time()
 SPEC = json.loads(CLASSES_PATH.read_text(encoding="utf-8")) if CLASSES_PATH.exists() else {"classes": []}
 CLASSES = {c["id"]: c for c in SPEC.get("classes", [])}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+UGC_BLOCKED_WORDS = ("剧毒可食", "包治百病", "赌博", "色情", "暴力袭击", "私下交易", "代考", "诈骗")
+
+
+def _check_ugc_text(text: str) -> str | None:
+    for w in UGC_BLOCKED_WORDS:
+        if w in text:
+            return f"内容触发合规审核（包含敏感词「{w}」），请修改后发布"
+    return None
 
 
 def _confidence_hint(conf: float, is_other: bool) -> str:
@@ -85,7 +93,7 @@ def _require_admin(authorization: str | None) -> tuple[dict | None, JSONResponse
 def health():
     body = {
         "status": "ok" if predictor.ready else "degraded",
-        "version": "2.3.0",
+        "version": "2.4.0",
         "memory_entries": len(db.list_approved_memories()),
         "model": {
             "name": predictor.model_path.name,
@@ -317,6 +325,66 @@ def get_stats(days: int = Query(default=14, ge=1, le=90)):
     return db.stats(days=days)
 
 
+# ==================== 轻社交（F10 公开观察 / F11 标签交流 / UGC 举报） ====================
+@app.get("/observations")
+def list_observations(
+    species: str | None = Query(default=None),
+    city: str | None = Query(default=None),
+    season: str | None = Query(default=None),
+    limit: int = Query(default=60, ge=1, le=200),
+):
+    return {"items": db.list_observations(species=species, city=city, season=season, limit=limit)}
+
+
+@app.post("/observations")
+def create_observation(payload: dict = Body(...)):
+    author = str(payload.get("author", "植物同好")).strip()[:30] or "植物同好"
+    species = str(payload.get("species", "")).strip()[:40]
+    city = str(payload.get("city", "校园")).strip()[:30] or "校园"
+    season = str(payload.get("season", "春季")).strip()[:16] or "春季"
+    note = str(payload.get("note", "")).strip()[:400]
+    if not species or not note:
+        return JSONResponse(status_code=400, content={"error": "invalid_input", "message": "物种名称与观察笔记不能为空"})
+    err = _check_ugc_text(f"{author} {species} {city} {note}")
+    if err:
+        return JSONResponse(status_code=400, content={"error": "ugc_blocked", "message": err})
+    item = db.add_observation(author, species, city, season, note)
+    return {"ok": True, "item": item}
+
+
+@app.get("/chat/messages")
+def list_chat(room_tag: str | None = Query(default=None), limit: int = Query(default=80, ge=1, le=200)):
+    return {"items": db.list_chat_messages(room_tag=room_tag, limit=limit)}
+
+
+@app.post("/chat/messages")
+def post_chat(payload: dict = Body(...)):
+    room_tag = str(payload.get("room_tag", "#全部交流")).strip()[:30] or "#全部交流"
+    if not room_tag.startswith("#"):
+        room_tag = "#" + room_tag
+    author = str(payload.get("author", "植物同好")).strip()[:30] or "植物同好"
+    content = str(payload.get("content", "")).strip()[:300]
+    if not content:
+        return JSONResponse(status_code=400, content={"error": "invalid_input", "message": "消息内容不能为空"})
+    err = _check_ugc_text(f"{author} {content}")
+    if err:
+        return JSONResponse(status_code=400, content={"error": "ugc_blocked", "message": err})
+    item = db.add_chat_message(room_tag, author, content)
+    return {"ok": True, "item": item}
+
+
+@app.post("/ugc/report")
+def report_ugc(payload: dict = Body(...)):
+    target_type = str(payload.get("target_type", "")).strip()
+    target_id = str(payload.get("target_id", "")).strip()[:64]
+    reporter = str(payload.get("reporter", "匿名用户")).strip()[:30] or "匿名用户"
+    reason = str(payload.get("reason", "不当内容")).strip()[:200] or "不当内容"
+    if target_type not in ("observation", "message") or not target_id:
+        return JSONResponse(status_code=400, content={"error": "invalid_input", "message": "举报目标参数不合法"})
+    item = db.add_report(target_type, target_id, reporter, reason)
+    return {"ok": True, "item": item, "note": "举报已提交，管理员将在后台审核处理"}
+
+
 # ==================== 管理员后台接口（RBAC 保护） ====================
 @app.get("/admin/feedbacks")
 def admin_list_feedbacks(
@@ -469,6 +537,33 @@ def admin_users(authorization: str | None = Header(default=None)):
     if err is not None:
         return err
     return {"items": db.list_users()}
+
+
+@app.get("/admin/reports")
+def admin_reports(status: str | None = Query(default=None), authorization: str | None = Header(default=None)):
+    _, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    return {"items": db.list_reports(status=status)}
+
+
+@app.post("/admin/reports/{report_id}/handle")
+def admin_handle_report(
+    report_id: str,
+    payload: dict = Body(...),
+    authorization: str | None = Header(default=None),
+):
+    admin, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    action = str(payload.get("action", "")).strip()
+    if action not in ("hide", "dismiss"):
+        return JSONResponse(status_code=400, content={"error": "invalid_action", "message": "action 必须是 hide 或 dismiss"})
+    updated = db.handle_report(report_id, action=action, handler=admin["sub"])
+    if not updated:
+        return JSONResponse(status_code=404, content={"error": "not_found", "message": "未找到该举报记录"})
+    db.add_audit_log(admin["sub"], f"ugc_report_{action}", f"{updated['target_type']}:{updated['target_id']}", updated["reason"])
+    return {"ok": True, "item": updated}
 
 
 if DOCS_DIR.exists():

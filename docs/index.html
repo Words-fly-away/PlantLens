@@ -19,7 +19,7 @@
         <div class="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-base shadow-sm">🌿</div>
         <div>
           <span class="font-bold text-base tracking-tight">PlantLens</span>
-          <span class="hidden sm:inline text-xs text-slate-500 ml-1.5">v2.1 · EfficientNet-B0 · 20 类植物智能识别</span>
+          <span class="hidden sm:inline text-xs text-slate-500 ml-1.5">v2.4 · EfficientNet-B0 · 20 类植物智能识别</span>
         </div>
       </div>
       <div class="flex items-center gap-2">
@@ -45,6 +45,7 @@
       <button data-tab="encyclopedia" class="tab-btn px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">📚 20 类百科</button>
       <button data-tab="history" class="tab-btn px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">🕘 识别历史 <span id="histCount" class="ml-1 text-xs bg-slate-300/70 px-1.5 py-0.5 rounded-full">0</span></button>
       <button data-tab="stats" class="tab-btn px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">📊 统计看板</button>
+      <button data-tab="community" class="tab-btn px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">💬 同好社区</button>
     </div>
   </div>
 
@@ -137,10 +138,15 @@
             <!-- F7 Feedback Loop -->
             <div class="pt-3 border-t border-slate-100">
               <div class="flex items-center justify-between gap-2">
-                <span class="text-xs text-slate-500">结果不准或遇到新物种？</span>
-                <button id="btnToggleFb" type="button" class="text-xs font-medium text-emerald-700 hover:underline">
-                  ✍️ 提交人工纠错反馈
-                </button>
+                <span class="text-xs text-slate-500">结果不准或想分享本次发现？</span>
+                <div class="flex items-center gap-3">
+                  <button id="btnShareObs" type="button" class="text-xs font-medium text-sky-700 hover:underline">
+                    🌿 分享到公开观察
+                  </button>
+                  <button id="btnToggleFb" type="button" class="text-xs font-medium text-emerald-700 hover:underline">
+                    ✍️ 提交人工纠错反馈
+                  </button>
+                </div>
               </div>
               <form id="fbForm" class="hidden mt-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -227,10 +233,71 @@
         </div>
       </div>
     </section>
+
+    <!-- Tab 5: Community (F10 Observations + F11 Tag Chat) -->
+    <section id="tab-community" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <!-- Left: F10 Public Observations -->
+      <div class="lg:col-span-7 space-y-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="font-semibold text-sm text-slate-900">🌿 发布公开观察（物种 · 城市 · 季节标签）</h3>
+            <span class="text-[11px] text-slate-400">已开启 UGC 合规过滤</span>
+          </div>
+          <form id="obsForm" class="space-y-2.5 text-xs">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <input id="obsAuthor" type="text" placeholder="昵称 (如 tester01)" value="植物同好" class="px-2.5 py-1.5 rounded-lg border border-slate-300" />
+              <select id="obsSpecies" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"></select>
+              <input id="obsCity" type="text" placeholder="城市 (如 南昌)" value="南昌" class="px-2.5 py-1.5 rounded-lg border border-slate-300" />
+              <select id="obsSeason" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white">
+                <option value="春季">春季</option><option value="夏季">夏季</option>
+                <option value="秋季">秋季</option><option value="冬季">冬季</option>
+              </select>
+            </div>
+            <div class="flex gap-2">
+              <input id="obsNote" type="text" required placeholder="记录观察地点、花期状态或辨识心得…" class="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300" />
+              <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium">发布观察</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-center gap-2 text-xs">
+          <select id="obsFilterSp" class="px-2 py-1 rounded-lg border border-slate-300 bg-white"><option value="">全部物种</option></select>
+          <select id="obsFilterSeason" class="px-2 py-1 rounded-lg border border-slate-300 bg-white">
+            <option value="">全部季节</option><option value="春季">春季</option><option value="夏季">夏季</option><option value="秋季">秋季</option><option value="冬季">冬季</option>
+          </select>
+          <input id="obsFilterCity" type="text" placeholder="按城市筛选…" class="px-2 py-1 rounded-lg border border-slate-300 w-28" />
+          <button id="btnFilterObs" class="px-3 py-1 rounded-lg bg-slate-800 text-white">筛选</button>
+          <button id="btnResetBlock" class="ml-auto text-slate-500 hover:underline">重置已拉黑列表</button>
+        </div>
+
+        <div id="obsList" class="space-y-2.5"></div>
+      </div>
+
+      <!-- Right: F11 Tag Chat -->
+      <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 flex flex-col h-[520px]">
+        <div class="flex items-center justify-between pb-3 border-b border-slate-100 gap-2">
+          <h3 class="font-semibold text-sm text-slate-900">💬 共同标签交流室</h3>
+          <select id="chatRoom" class="text-xs px-2 py-1 rounded-lg border border-slate-300 bg-slate-50 font-medium">
+            <option value="#全部交流">#全部交流</option>
+            <option value="#银杏">#银杏</option>
+            <option value="#樱花">#樱花</option>
+            <option value="#荷花">#荷花</option>
+            <option value="#月季">#月季</option>
+            <option value="#校园普查">#校园普查</option>
+          </select>
+        </div>
+        <div id="chatMessages" class="flex-1 overflow-y-auto py-3 space-y-2.5 text-xs"></div>
+        <form id="chatForm" class="pt-3 border-t border-slate-100 flex gap-2 text-xs">
+          <input id="chatInput" type="text" required placeholder="输入交流内容（支持举报与敏感词审核）…"
+                 class="flex-1 px-2.5 py-2 rounded-xl border border-slate-300 focus:outline-none focus:border-emerald-500" />
+          <button type="submit" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-medium">发送</button>
+        </form>
+      </div>
+    </section>
   </main>
 
   <footer class="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
-    PlantLens v2.1 · 基于 EfficientNet-B0 与 ONNX Runtime 的植物智能识别平台 · MIT License
+    PlantLens v2.4 · 基于 EfficientNet-B0 与 ONNX Runtime 的植物智能识别平台 · MIT License
   </footer>
 
   <script>
@@ -263,11 +330,12 @@
             ? 'tab-btn px-3.5 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs transition'
             : 'tab-btn px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition';
         });
-        ['recognize', 'encyclopedia', 'history', 'stats'].forEach(t => {
+        ['recognize', 'encyclopedia', 'history', 'stats', 'community'].forEach(t => {
           $('tab-' + t).classList.toggle('hidden', t !== target);
         });
         if (target === 'history') loadAndRenderHistory();
         if (target === 'stats') loadAndRenderStats();
+        if (target === 'community') { loadObservations(); loadChat(); }
       });
     });
 
@@ -306,9 +374,13 @@
       const plants = classesSpec.classes.filter(c => !String(c.sci || '').startsWith('__'));
       const fbSel = $('fbSelect');
       const hfSel = $('histFilterSpecies');
+      const obsSel = $('obsSpecies');
+      const obsFSel = $('obsFilterSp');
       plants.forEach(p => {
         fbSel.insertAdjacentHTML('beforeend', `<option value="${p.zh}">${p.zh} (${p.sci})</option>`);
         hfSel.insertAdjacentHTML('beforeend', `<option value="${p.zh}">${p.zh}</option>`);
+        obsSel.insertAdjacentHTML('beforeend', `<option value="${p.zh}">${p.zh}</option>`);
+        obsFSel.insertAdjacentHTML('beforeend', `<option value="${p.zh}">${p.zh}</option>`);
       });
       hfSel.insertAdjacentHTML('beforeend', `<option value="暂未识别">暂未识别</option>`);
     }
@@ -754,6 +826,142 @@
       a.download = 'plantlens_history.csv';
       a.click();
     };
+
+    // F10 & F11 Community helpers
+    const BLOCK_KEY = 'plantlens_blocked_authors';
+    const LOCAL_OBS_KEY = 'plantlens_local_obs';
+    const LOCAL_CHAT_KEY = 'plantlens_local_chat';
+    function getBlocked() { try { return JSON.parse(localStorage.getItem(BLOCK_KEY) || '[]'); } catch { return []; } }
+    window.blockAuthor = (name) => {
+      const b = getBlocked();
+      if (!b.includes(name)) b.push(name);
+      localStorage.setItem(BLOCK_KEY, JSON.stringify(b));
+      loadObservations(); loadChat();
+    };
+    window.reportUgc = async (targetType, targetId) => {
+      const reason = prompt('请输入举报原因（例如：广告、虚假科普、不当言论）：', '不当内容');
+      if (!reason) return;
+      if (engineMode === 'api') {
+        const resp = await fetch('/ugc/report', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ target_type: targetType, target_id: targetId, reporter: $('obsAuthor').value.trim() || '匿名用户', reason }),
+        });
+        const j = await resp.json();
+        alert(resp.ok ? '✅ ' + j.note : (j.message || '举报失败'));
+      } else {
+        alert('✅ 已记录举报（连接 FastAPI 后端后将进入管理员 UGC 审核队列）');
+      }
+    };
+
+    async function loadObservations() {
+      const sp = $('obsFilterSp').value;
+      const se = $('obsFilterSeason').value;
+      const ci = $('obsFilterCity').value.trim();
+      const blocked = getBlocked();
+      let items = [];
+      if (engineMode === 'api') {
+        const ps = new URLSearchParams();
+        if (sp) ps.set('species', sp); if (se) ps.set('season', se); if (ci) ps.set('city', ci);
+        const r = await fetch('/observations?' + ps.toString());
+        items = (await r.json()).items || [];
+      } else {
+        items = JSON.parse(localStorage.getItem(LOCAL_OBS_KEY) || '[]').filter(o =>
+          (!sp || o.species === sp) && (!se || o.season === se) && (!ci || o.city.includes(ci))
+        );
+      }
+      items = items.filter(o => !blocked.includes(o.author));
+      $('obsList').innerHTML = items.length ? items.map(o => `
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5">
+              <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">#${o.species}</span>
+              <span class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700">#${o.city}</span>
+              <span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">#${o.season}</span>
+            </div>
+            <span class="text-slate-400 font-mono">${o.author} · ${(o.created_at || '').replace('T', ' ').slice(0, 16)}</span>
+          </div>
+          <p class="text-slate-700 leading-relaxed">${o.note}</p>
+          <div class="flex justify-end gap-3 pt-1 text-[11px] text-slate-400">
+            <button onclick="reportUgc('observation','${o.id}')" class="hover:text-rose-600">🚩 举报</button>
+            <button onclick="blockAuthor('${o.author.replace(/'/g, '')}')" class="hover:text-slate-700">🚫 拉黑作者</button>
+          </div>
+        </div>`).join('') : '<div class="bg-white rounded-2xl border border-slate-200 p-6 text-center text-xs text-slate-400">暂无公开观察，快来发布第一条吧！</div>';
+    }
+
+    async function loadChat() {
+      const room = $('chatRoom').value;
+      const blocked = getBlocked();
+      let items = [];
+      if (engineMode === 'api') {
+        const r = await fetch('/chat/messages?room_tag=' + encodeURIComponent(room));
+        items = (await r.json()).items || [];
+      } else {
+        items = JSON.parse(localStorage.getItem(LOCAL_CHAT_KEY) || '[]').filter(m => room === '#全部交流' || m.room_tag === room);
+      }
+      items = items.filter(m => !blocked.includes(m.author));
+      $('chatMessages').innerHTML = items.length ? items.map(m => `
+        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+          <div class="flex items-center justify-between text-[11px]">
+            <div><b class="text-slate-800">${m.author}</b> <span class="text-emerald-700 ml-1">${m.room_tag}</span></div>
+            <div class="flex items-center gap-2 text-slate-400">
+              <button onclick="reportUgc('message','${m.id}')" class="hover:text-rose-600">举报</button>
+              <button onclick="blockAuthor('${m.author.replace(/'/g, '')}')" class="hover:text-slate-700">拉黑</button>
+            </div>
+          </div>
+          <p class="text-slate-700">${m.content}</p>
+        </div>`).join('') : '<div class="text-center text-slate-400 py-8">该兴趣标签频道暂无发言，打个招呼吧～</div>';
+      $('chatMessages').scrollTop = $('chatMessages').scrollHeight;
+    }
+
+    $('btnShareObs').onclick = () => {
+      document.querySelector('[data-tab="community"]').click();
+      if (lastPrediction && !lastPrediction.is_other && lastPrediction.label_zh) {
+        $('obsSpecies').value = lastPrediction.label_zh;
+        $('obsNote').value = `刚刚用 PlantLens 识别到了「${lastPrediction.label_zh}」（置信度 ${(lastPrediction.confidence * 100).toFixed(1)}%），分享打卡！`;
+      }
+    };
+    $('obsForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const payload = {
+        author: $('obsAuthor').value.trim() || '植物同好',
+        species: $('obsSpecies').value,
+        city: $('obsCity').value.trim() || '校园',
+        season: $('obsSeason').value,
+        note: $('obsNote').value.trim(),
+      };
+      if (engineMode === 'api') {
+        const resp = await fetch('/observations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const j = await resp.json();
+        if (!resp.ok) return alert(j.message || '发布失败');
+      } else {
+        const list = JSON.parse(localStorage.getItem(LOCAL_OBS_KEY) || '[]');
+        list.unshift({ id: 'obs_' + Date.now(), ...payload, created_at: new Date().toISOString().slice(0, 19) });
+        localStorage.setItem(LOCAL_OBS_KEY, JSON.stringify(list));
+      }
+      $('obsNote').value = '';
+      await loadObservations();
+    };
+    $('chatForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const payload = { room_tag: $('chatRoom').value, author: $('obsAuthor').value.trim() || '植物同好', content: $('chatInput').value.trim() };
+      if (!payload.content) return;
+      if (engineMode === 'api') {
+        const resp = await fetch('/chat/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const j = await resp.json();
+        if (!resp.ok) return alert(j.message || '发送失败');
+      } else {
+        const list = JSON.parse(localStorage.getItem(LOCAL_CHAT_KEY) || '[]');
+        list.push({ id: 'msg_' + Date.now(), ...payload, created_at: new Date().toISOString().slice(0, 19) });
+        localStorage.setItem(LOCAL_CHAT_KEY, JSON.stringify(list));
+      }
+      $('chatInput').value = '';
+      await loadChat();
+    };
+    $('btnFilterObs').onclick = loadObservations;
+    $('obsFilterSp').onchange = loadObservations;
+    $('obsFilterSeason').onchange = loadObservations;
+    $('chatRoom').onchange = loadChat;
+    $('btnResetBlock').onclick = () => { localStorage.removeItem(BLOCK_KEY); loadObservations(); loadChat(); };
 
     init();
   </script>

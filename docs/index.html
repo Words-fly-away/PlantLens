@@ -249,6 +249,7 @@
     let ortSession = null;
     let lastPrediction = null;
     let lastFileName = '';
+    let lastFile = null;
     let cachedHistory = [];
 
     const $ = id => document.getElementById(id);
@@ -406,6 +407,7 @@
       if (!file) return;
       if (file.size > 10 * 1024 * 1024) return alert('图片超过 10 MB 上限，请压缩后再试');
       lastFileName = file.name;
+      lastFile = file;
       const url = URL.createObjectURL(file);
       $('previewImg').src = url;
       $('previewEmpty').classList.add('hidden');
@@ -456,13 +458,18 @@
       $('resultCard').classList.remove('hidden');
 
       const isOther = r.is_other;
-      $('verdictBadge').textContent = isOther ? '⚠️ 拒识 / 暂未识别' : '✅ 识别成功';
-      $('verdictBadge').className = isOther
-        ? 'text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800'
-        : 'text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800';
+      if (r.memory_hit && !isOther) {
+        $('verdictBadge').textContent = '🧠 人工审核记忆库命中';
+        $('verdictBadge').className = 'text-xs font-semibold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800';
+      } else {
+        $('verdictBadge').textContent = isOther ? '⚠️ 拒识 / 暂未识别' : '✅ 识别成功';
+        $('verdictBadge').className = isOther
+          ? 'text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800'
+          : 'text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800';
+      }
       $('verdictTime').textContent = `${r.elapsed_ms ?? '-'} ms · ${r.engine === 'fastapi-onnx-cpu' ? 'FastAPI CPU' : 'Web WASM'}`;
       $('verdictTitle').textContent = r.label_zh;
-      $('verdictSci').textContent = (!isOther && r.encyclopedia) ? r.encyclopedia.sci : '超出 20 类范围或置信度不足';
+      $('verdictSci').textContent = (!isOther && r.encyclopedia) ? r.encyclopedia.sci : (r.memory_hit && !isOther ? '人工审核确认的新增类别（已入视觉记忆库）' : '超出 20 类范围或置信度不足');
       $('verdictConf').textContent = ((r.confidence || 0) * 100).toFixed(1) + '%';
       $('verdictConf').className = `text-2xl font-bold font-mono tabular-nums ${isOther ? 'text-amber-600' : 'text-emerald-600'}`;
       $('confHintBox').textContent = r.confidence_hint || buildConfHint(r.confidence || 0, isOther);
@@ -523,10 +530,11 @@
         fd.append('label', label);
         if (lastPrediction && lastPrediction.prediction_id) fd.append('prediction_id', lastPrediction.prediction_id);
         if (note) fd.append('note', note);
+        if (lastFile) fd.append('file', lastFile);
         const resp = await fetch('/feedback', { method: 'POST', body: fd });
         const j = await resp.json();
         if (resp.ok) {
-          $('fbStatus').textContent = '✅ 已提交至人工复核候选池（ID: ' + j.id.slice(0, 8) + '）';
+          $('fbStatus').textContent = (j.has_image ? '✅ 已带原图提交至审核池' : '✅ 已提交至审核池') + '（ID: ' + j.id.slice(0, 8) + '），管理员审核通过后立即生效';
           $('fbStatus').className = 'text-xs text-emerald-700 font-medium';
         } else {
           alert(j.message || '提交失败');

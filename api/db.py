@@ -78,9 +78,15 @@ class PlantLensDB:
                     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
                     """
                 )
-                # 兼容 Phase 1 旧库迁移：若缺少审核列则补齐
+                # 兼容旧库迁移：若缺少审核/原图/特征列则自动补齐
                 cols = {r["name"] for r in conn.execute("PRAGMA table_info(feedbacks)").fetchall()}
-                for col, ctype in [("reviewer", "TEXT"), ("review_comment", "TEXT"), ("reviewed_at", "TEXT")]:
+                for col, ctype in [
+                    ("reviewer", "TEXT"),
+                    ("review_comment", "TEXT"),
+                    ("reviewed_at", "TEXT"),
+                    ("image_path", "TEXT"),
+                    ("embedding_json", "TEXT"),
+                ]:
                     if col not in cols:
                         conn.execute(f"ALTER TABLE feedbacks ADD COLUMN {col} {ctype}")
 
@@ -217,7 +223,12 @@ class PlantLensDB:
 
     # ---------------- Feedbacks & Review ----------------
     def add_feedback(
-        self, image_id: str, suggested_label: str, prediction_id: str | None = None, note: str | None = None
+        self,
+        image_id: str,
+        suggested_label: str,
+        prediction_id: str | None = None,
+        note: str | None = None,
+        image_path: str | None = None,
     ) -> dict[str, Any]:
         fid = str(uuid.uuid4())
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -225,10 +236,10 @@ class PlantLensDB:
             with conn:
                 conn.execute(
                     """
-                    INSERT INTO feedbacks (id, prediction_id, image_id, suggested_label, note, status, created_at)
-                    VALUES (?, ?, ?, ?, ?, 'candidate_pool', ?)
+                    INSERT INTO feedbacks (id, prediction_id, image_id, suggested_label, note, image_path, status, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 'candidate_pool', ?)
                     """,
-                    (fid, prediction_id, image_id, suggested_label, note, now),
+                    (fid, prediction_id, image_id, suggested_label, note, image_path, now),
                 )
         return {
             "id": fid,
@@ -236,9 +247,44 @@ class PlantLensDB:
             "image_id": image_id,
             "label": suggested_label,
             "note": note,
+            "image_path": image_path,
             "status": "candidate_pool",
             "at": now,
         }
+
+    def get_feedback(self, fid: str) -> dict[str, Any] | None:
+        with self._lock, closing(self._connect()) as conn:
+            r = conn.execute("SELECT * FROM feedbacks WHERE id = ?", (fid,)).fetchone()
+        return dict(r) if r else None
+
+    def set_feedback_image(self, fid: str, image_path: str) -> None:
+        with self._lock, closing(self._connect()) as conn:
+            with conn:
+                conn.execute("UPDATE feedbacks SET image_path = ? WHERE id = ?", (image_path, fid))
+
+    def list_approved_memories(self) -> list[dict[str, Any]]:
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                """
+                SELECT id, suggested_label, reviewer, embedding_json
+                FROM feedbacks
+                WHERE status = 'approved' AND embedding_json IS NOT NULL
+                ORDER BY reviewed_at DESC
+                """
+            ).fetchall()
+        out = []
+        for r in rows:
+            try:
+                emb = json.loads(r["embedding_json"])
+            except Exception:  # noqa: BLE001
+                continue
+            out.append({
+                "id": r["id"],
+                "suggested_label": r["suggested_label"],
+                "reviewer": r["reviewer"],
+                "embedding": emb,
+            })
+        return out
 
     def list_feedbacks(self, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         limit = max(1, min(200, int(limit)))
@@ -255,17 +301,25 @@ class PlantLensDB:
                 ).fetchall()
         return [dict(r) for r in rows]
 
-    def review_feedback(self, fid: str, decision: str, reviewer: str, comment: str | None = None) -> dict[str, Any] | None:
+    def review_feedback(
+        self,
+        fid: str,
+        decision: str,
+        reviewer: str,
+        comment: str | None = None,
+        embedding: list[float] | None = None,
+    ) -> dict[str, Any] | None:
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        emb_str = json.dumps(embedding) if (decision == "approved" and embedding) else None
         with self._lock, closing(self._connect()) as conn:
             with conn:
                 cur = conn.execute(
                     """
                     UPDATE feedbacks
-                    SET status = ?, reviewer = ?, review_comment = ?, reviewed_at = ?
+                    SET status = ?, reviewer = ?, review_comment = ?, reviewed_at = ?, embedding_json = ?
                     WHERE id = ?
                     """,
-                    (decision, reviewer, comment, now, fid),
+                    (decision, reviewer, comment, now, emb_str, fid),
                 )
                 if cur.rowcount == 0:
                     return None

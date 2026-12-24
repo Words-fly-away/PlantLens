@@ -2,20 +2,24 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import json
 import os
 import re
 import time
+import zipfile
 from pathlib import Path
 
 from fastapi import Body, FastAPI, File, Form, Header, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from auth import create_token, decode_token, verify_password
 from db import PlantLensDB
 from decision import decide as decide_output
+from memory import extract_embedding, match_memory, strip_exif_jpeg
 from model import ModelError, Predictor, list_available_models, resolve_model_path
 from preprocess import preprocess
 
@@ -31,7 +35,7 @@ QUEUE_LIMIT = int(os.environ.get("PLANTLENS_QUEUE", "4"))
 QUEUE_WAIT_S = float(os.environ.get("PLANTLENS_QUEUE_WAIT", "3"))
 MAX_BYTES = 10 * 1024 * 1024
 
-app = FastAPI(title="PlantLens API", version="2.2.0")
+app = FastAPI(title="PlantLens API", version="2.3.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -81,7 +85,8 @@ def _require_admin(authorization: str | None) -> tuple[dict | None, JSONResponse
 def health():
     body = {
         "status": "ok" if predictor.ready else "degraded",
-        "version": "2.2.0",
+        "version": "2.3.0",
+        "memory_entries": len(db.list_approved_memories()),
         "model": {
             "name": predictor.model_path.name,
             "loaded": predictor.ready,
@@ -177,9 +182,48 @@ async def predict(file: UploadFile = File(...)):
     result = decide_output(probs[0], list(CLASSES.values()), THRESHOLD)
     result["elapsed_ms"] = elapsed_ms
     result["engine"] = "fastapi-onnx-cpu"
+    result["memory_hit"] = False
     result["confidence_hint"] = _confidence_hint(float(result.get("confidence", 0.0)), bool(result.get("is_other")))
     if not result.get("is_other") and result.get("label") in CLASSES:
         result["encyclopedia"] = CLASSES[result["label"]]
+
+    # 视觉记忆库检索：若命中已人工审核通过的高相似样本，立即应用人工修正结论
+    approved_mem = db.list_approved_memories()
+    if approved_mem:
+        try:
+            q_emb = extract_embedding(data, probs[0])
+            hit = match_memory(q_emb, approved_mem, threshold=float(os.environ.get("PLANTLENS_MEMORY_THRESH", "0.88")))
+            if hit:
+                lbl = hit["label"]
+                sim = hit["similarity"]
+                result["memory_hit"] = True
+                result["memory_match"] = hit
+                neg_keywords = ("截图", "非目标", "非植物", "未知")
+                matched_cls = next((c for c in CLASSES.values() if c.get("zh") == lbl and not str(c.get("sci", "")).startswith("__")), None)
+                if matched_cls:
+                    result["label"] = matched_cls["id"]
+                    result["label_zh"] = matched_cls["zh"]
+                    result["is_other"] = False
+                    result["confidence"] = round(max(float(result.get("confidence", 0.0)), sim), 4)
+                    result["encyclopedia"] = matched_cls
+                    result["reason"] = None
+                    result["confidence_hint"] = f"🧠 命中人工审核视觉记忆库（相似度 {sim*100:.1f}%）：已自动应用管理员复核结论！"
+                elif any(k in lbl for k in neg_keywords):
+                    result["label"] = -1
+                    result["label_zh"] = "暂未识别"
+                    result["is_other"] = True
+                    result["confidence"] = sim
+                    result["reason"] = f"命中人工审核记忆库（相似度 {sim*100:.1f}%）：管理员已标注为「{lbl}」"
+                    result["confidence_hint"] = "🧠 命中人工审核记忆库：该类图像已被管理员标记为非目标类别。"
+                else:
+                    result["label"] = -2
+                    result["label_zh"] = lbl
+                    result["is_other"] = False
+                    result["confidence"] = sim
+                    result["reason"] = None
+                    result["confidence_hint"] = f"🧠 命中人工审核视觉记忆库（相似度 {sim*100:.1f}%）：由管理员 {hit.get('reviewer') or 'admin'} 审核确认的新增类别！"
+        except Exception:  # noqa: BLE001
+            pass
 
     safe_name = Path(file.filename or "upload.jpg").name[:120]
     result["prediction_id"] = db.add_prediction(safe_name, result)
@@ -217,6 +261,7 @@ async def feedback(
     label: str = Form(...),
     prediction_id: str | None = Form(default=None),
     note: str | None = Form(default=None),
+    file: UploadFile | None = File(default=None),
 ):
     clean_label = label.strip()[:60]
     clean_img = image_id.strip()[:120]
@@ -226,9 +271,45 @@ async def feedback(
 
     rec = db.add_feedback(clean_img, clean_label, prediction_id=prediction_id, note=clean_note)
     FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)
+
+    has_image = False
+    if file is not None and hasattr(file, "read"):
+        raw = await file.read()
+        if raw and len(raw) <= MAX_BYTES:
+            try:
+                clean_jpg = strip_exif_jpeg(raw)
+                img_dir = FEEDBACK_DIR / "images"
+                img_dir.mkdir(parents=True, exist_ok=True)
+                img_file = img_dir / f"{rec['id']}.jpg"
+                img_file.write_bytes(clean_jpg)
+                db.set_feedback_image(rec["id"], str(img_file))
+                rec["image_path"] = str(img_file)
+                has_image = True
+            except Exception:  # noqa: BLE001
+                pass
+
     with (FEEDBACK_DIR / "candidates.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    return {"queued": True, "id": rec["id"], "status": "candidate_pool", "note": "已进入人工复核候选池，审核通过后才可能用于后续迭代"}
+    return {
+        "queued": True,
+        "id": rec["id"],
+        "has_image": has_image,
+        "status": "candidate_pool",
+        "note": "已带原图进入人工复核候选池，管理员审核通过后将立即生效并支持导出微调" if has_image else "已进入人工复核候选池",
+    }
+
+
+@app.get("/feedback-image/{feedback_id}")
+def get_feedback_image(feedback_id: str):
+    if not re.match(r"^[a-zA-Z0-9_-]{8,64}$", feedback_id):
+        return JSONResponse(status_code=400, content={"error": "invalid_id"})
+    fb = db.get_feedback(feedback_id)
+    if not fb or not fb.get("image_path"):
+        return JSONResponse(status_code=404, content={"error": "not_found"})
+    p = Path(fb["image_path"])
+    if not p.exists():
+        return JSONResponse(status_code=404, content={"error": "file_missing"})
+    return FileResponse(str(p), media_type="image/jpeg")
 
 
 @app.get("/stats")
@@ -248,6 +329,40 @@ def admin_list_feedbacks(
     return {"items": db.list_feedbacks(status=status)}
 
 
+@app.get("/admin/feedbacks/export")
+def admin_export_approved_zip(authorization: str | None = Header(default=None)):
+    admin, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    approved = db.list_feedbacks(status="approved", limit=200)
+    buf = io.BytesIO()
+    count = 0
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        csv_buf = io.StringIO()
+        writer = csv.writer(csv_buf)
+        writer.writerow(["feedback_id", "image_relpath", "label_zh", "reviewer", "reviewed_at", "note"])
+        for it in approved:
+            ip = it.get("image_path")
+            if ip and Path(ip).exists():
+                rel = f"images/{it['id']}.jpg"
+                zf.write(ip, arcname=rel)
+                writer.writerow([it["id"], rel, it["suggested_label"], it.get("reviewer") or "", it.get("reviewed_at") or "", it.get("note") or ""])
+                count += 1
+        zf.writestr("approved_train.csv", csv_buf.getvalue().encode("utf-8-sig"))
+        zf.writestr(
+            "README_COLAB.txt",
+            "PlantLens 人工审核增量微调包\n"
+            f"包含已审核带原图样本数: {count}\n"
+            "用法：上传至 Google Drive PlantLens/ 目录，在 Colab L4 Notebook 中合并 approved_train.csv 跑 5-10 轮微调后导出新版 ONNX，再在后台热切换即可。\n",
+        )
+    db.add_audit_log(admin["sub"], "export_incremental_zip", f"samples={count}")
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": "attachment; filename=plantlens_approved_incremental.zip"},
+    )
+
+
 @app.post("/admin/feedbacks/{feedback_id}/review")
 def admin_review_feedback(
     feedback_id: str,
@@ -261,11 +376,24 @@ def admin_review_feedback(
     comment = str(payload.get("comment", "")).strip()[:300] or None
     if decision not in ("approved", "rejected"):
         return JSONResponse(status_code=400, content={"error": "invalid_decision", "message": "decision 必须是 approved 或 rejected"})
-    updated = db.review_feedback(feedback_id, decision=decision, reviewer=admin["sub"], comment=comment)
+
+    emb = None
+    if decision == "approved":
+        fb = db.get_feedback(feedback_id)
+        if fb and fb.get("image_path") and Path(fb["image_path"]).exists():
+            try:
+                raw = Path(fb["image_path"]).read_bytes()
+                probs = predictor.predict(preprocess(raw))[0] if predictor.ready else None
+                emb = extract_embedding(raw, probs)
+            except Exception:  # noqa: BLE001
+                emb = None
+
+    updated = db.review_feedback(feedback_id, decision=decision, reviewer=admin["sub"], comment=comment, embedding=emb)
     if not updated:
         return JSONResponse(status_code=404, content={"error": "not_found", "message": "未找到该反馈记录"})
-    db.add_audit_log(admin["sub"], f"review_{decision}", feedback_id, comment or updated.get("suggested_label"))
-    return {"ok": True, "item": updated}
+    detail = f"{updated.get('suggested_label')} | memory={'on' if emb else 'off'}"
+    db.add_audit_log(admin["sub"], f"review_{decision}", feedback_id, detail)
+    return {"ok": True, "memory_indexed": bool(emb), "item": updated}
 
 
 @app.put("/admin/classes/{class_id}")

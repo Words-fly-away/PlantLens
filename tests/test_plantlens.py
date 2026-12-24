@@ -418,6 +418,61 @@ class TestPhase2AuthRBACAndAdmin(unittest.TestCase):
         out = api_main.admin_users(authorization=admin_auth)
         self.assertEqual(len(out["items"]), 21)
 
+    def test_57_feedback_with_image_and_visual_memory_immediate_hit(self):
+        import zipfile
+        admin_auth = self._login("admin", "PlantLens2026!")
+        orig_fb = api_main.FEEDBACK_DIR
+        api_main.FEEDBACK_DIR = Path(self.tmpdir.name) / "fb_mem"
+        try:
+            # 制作一张模型原本不认识的自定义图案照片（紫色+黄色条纹）
+            img = Image.new("RGB", (260, 260), (140, 40, 180))
+            for x in range(130, 260):
+                for y in range(260):
+                    img.putpixel((x, y), (230, 190, 30))
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG")
+            raw = buf.getvalue()
+
+            # 1. 提交带原图的纠错反馈
+            fb = asyncio.run(api_main.feedback(
+                image_id="unknown_cat.jpg", label="英短银渐层", prediction_id=None, note="测试新类别", file=_FakeUpload(raw, "unknown_cat.jpg")
+            ))
+            self.assertTrue(fb["has_image"])
+
+            # 2. 审核前预测不应命中记忆库
+            pre = asyncio.run(api_main.predict(_FakeUpload(raw, "unknown_cat.jpg")))
+            self.assertFalse(pre.get("memory_hit"))
+
+            # 3. 管理员审核通过 → 自动写入视觉记忆库
+            rev = api_main.admin_review_feedback(fb["id"], {"decision": "approved", "comment": "确认"}, authorization=admin_auth)
+            self.assertTrue(rev["memory_indexed"])
+
+            # 4. 审核后立刻再识别 → 直接命中视觉记忆库并返回「英短银渐层」！
+            post = asyncio.run(api_main.predict(_FakeUpload(raw, "unknown_cat_2.jpg")))
+            self.assertTrue(post["memory_hit"])
+            self.assertEqual(post["label_zh"], "英短银渐层")
+            self.assertFalse(post["is_other"])
+
+            # 5. 导出增量微调 ZIP 包校验
+            zresp = api_main.admin_export_approved_zip(authorization=admin_auth)
+            self.assertEqual(zresp.media_type, "application/zip")
+            with zipfile.ZipFile(io.BytesIO(zresp.body)) as zf:
+                names = zf.namelist()
+                self.assertIn("approved_train.csv", names)
+                self.assertTrue(any(n.startswith("images/") and n.endswith(".jpg") for n in names))
+
+            # 6. 管理员改为驳回 → 立刻从记忆库移除
+            api_main.admin_review_feedback(fb["id"], {"decision": "rejected", "comment": "撤销"}, authorization=admin_auth)
+            after_rej = asyncio.run(api_main.predict(_FakeUpload(raw, "unknown_cat_3.jpg")))
+            self.assertFalse(after_rej.get("memory_hit"))
+        finally:
+            api_main.FEEDBACK_DIR = orig_fb
+
+    def test_58_normal_user_blocked_from_export_zip_403(self):
+        user_auth = self._login("tester01", "Invite2026!")
+        r = api_main.admin_export_approved_zip(authorization=user_auth)
+        self.assertEqual(r.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

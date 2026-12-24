@@ -81,6 +81,7 @@
               <option value="">全部记录</option>
             </select>
             <button id="btnReloadFb" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white hover:bg-slate-900">刷新列表</button>
+            <button id="btnExportZip" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700">📦 导出增量微调包 (ZIP)</button>
           </div>
           <span id="fbSummary" class="text-xs text-slate-500"></span>
         </div>
@@ -194,23 +195,31 @@
       };
       $('fbList').innerHTML = items.map(it => {
         const [btxt, bcls] = badgeMap[it.status] || [it.status, 'bg-slate-100 text-slate-700'];
+        const hasMem = Boolean(it.embedding_json);
+        const thumbHtml = it.image_path
+          ? `<img src="/feedback-image/${encodeURIComponent(it.id)}" alt="用户上传原图" class="w-24 h-24 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100" />`
+          : `<div class="w-24 h-24 rounded-xl border border-dashed border-slate-300 flex items-center justify-center text-[11px] text-slate-400 shrink-0 text-center p-1">无原图</div>`;
         return `
-          <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <span class="text-xs font-semibold px-2 py-0.5 rounded-full ${bcls}">${btxt}</span>
-                <span class="font-bold text-slate-900">建议类别：${it.suggested_label}</span>
-                <span class="text-xs font-mono text-slate-500">图片：${it.image_id}</span>
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row gap-4">
+            ${thumbHtml}
+            <div class="flex-1 space-y-2.5 min-w-0">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-xs font-semibold px-2 py-0.5 rounded-full ${bcls}">${btxt}</span>
+                  ${hasMem ? '<span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800">🧠 已入视觉记忆库（即时生效）</span>' : ''}
+                  <span class="font-bold text-slate-900">建议类别：${it.suggested_label}</span>
+                  <span class="text-xs font-mono text-slate-500 truncate max-w-[180px]">${it.image_id}</span>
+                </div>
+                <span class="text-xs font-mono text-slate-400">${(it.created_at || '').replace('T', ' ')}</span>
               </div>
-              <span class="text-xs font-mono text-slate-400">${(it.created_at || '').replace('T', ' ')}</span>
-            </div>
-            ${it.note ? `<p class="text-xs text-slate-600 bg-slate-50 p-2.5 rounded-lg">用户备注：${it.note}</p>` : ''}
-            ${it.reviewer ? `<p class="text-xs text-slate-500">审核记录：<b>${it.reviewer}</b> 于 ${(it.reviewed_at || '').replace('T', ' ')} 批注「${it.review_comment || '无'}」</p>` : ''}
-            <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-              <input id="cmt-${it.id}" type="text" placeholder="填写审核意见（可选）" value="${it.review_comment || ''}"
-                     class="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs rounded-lg border border-slate-300" />
-              <button onclick="reviewItem('${it.id}','approved')" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white">✅ 通过入库</button>
-              <button onclick="reviewItem('${it.id}','rejected')" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-600 hover:bg-rose-700 text-white">❌ 驳回</button>
+              ${it.note ? `<p class="text-xs text-slate-600 bg-slate-50 p-2 rounded-lg">用户备注：${it.note}</p>` : ''}
+              ${it.reviewer ? `<p class="text-xs text-slate-500">审核记录：<b>${it.reviewer}</b> 于 ${(it.reviewed_at || '').replace('T', ' ')} 批注「${it.review_comment || '无'}」</p>` : ''}
+              <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                <input id="cmt-${it.id}" type="text" placeholder="填写审核意见（可选）" value="${it.review_comment || ''}"
+                       class="flex-1 min-w-[160px] px-2.5 py-1.5 text-xs rounded-lg border border-slate-300" />
+                <button onclick="reviewItem('${it.id}','approved')" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white">✅ 通过并写入记忆库</button>
+                <button onclick="reviewItem('${it.id}','rejected')" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-600 hover:bg-rose-700 text-white">❌ 驳回</button>
+              </div>
             </div>
           </div>`;
       }).join('');
@@ -309,6 +318,17 @@
 
     $('btnFillDemo').onclick = () => { $('uInput').value = 'admin'; $('pInput').value = 'PlantLens2026!'; };
     $('btnReloadFb').onclick = loadFeedbacks;
+    $('btnExportZip').onclick = async () => {
+      try {
+        const resp = await fetch('/admin/feedbacks/export', { headers: { 'Authorization': 'Bearer ' + getToken() } });
+        if (!resp.ok) throw new Error('导出失败 (HTTP ' + resp.status + ')');
+        const blob = await resp.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'plantlens_approved_incremental.zip';
+        a.click();
+      } catch (e) { alert(e.message); }
+    };
     $('fbFilter').onchange = loadFeedbacks;
     $('btnReloadModels').onclick = loadModels;
     $('btnReloadAudit').onclick = loadAuditAndUsers;

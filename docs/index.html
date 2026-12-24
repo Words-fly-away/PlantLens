@@ -19,14 +19,14 @@
         <div class="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-base shadow-sm">🌿</div>
         <div>
           <span class="font-bold text-base tracking-tight">PlantLens</span>
-          <span class="hidden sm:inline text-xs text-slate-500 ml-1.5">EfficientNet-B0 · 20 类植物智能识别</span>
+          <span class="hidden sm:inline text-xs text-slate-500 ml-1.5">v2.1 · EfficientNet-B0 · 20 类植物智能识别</span>
         </div>
       </div>
       <div class="flex items-center gap-2">
         <span id="engineBadge" class="text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-medium">
           正在检测推理引擎…
         </span>
-        <a href="https://github.com/Words-fly-away/PlantLens" id="ghLink" target="_blank" rel="noopener"
+        <a href="https://github.com/Words-fly-away/PlantLens" target="_blank" rel="noopener"
            class="text-xs px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700">
           GitHub
         </a>
@@ -35,11 +35,12 @@
   </header>
 
   <!-- Tabs -->
-  <div class="max-w-5xl w-full mx-auto px-4 pt-4">
-    <div class="inline-flex p-1 rounded-xl bg-slate-200/70 text-sm font-medium">
-      <button data-tab="recognize" class="tab-btn px-4 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs transition">📸 拍照识别</button>
-      <button data-tab="encyclopedia" class="tab-btn px-4 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">📚 20 类百科</button>
-      <button data-tab="history" class="tab-btn px-4 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">🕘 识别历史 <span id="histCount" class="ml-1 text-xs bg-slate-300/70 px-1.5 py-0.5 rounded-full">0</span></button>
+  <div class="max-w-5xl w-full mx-auto px-4 pt-4 overflow-x-auto">
+    <div class="inline-flex p-1 rounded-xl bg-slate-200/70 text-sm font-medium whitespace-nowrap">
+      <button data-tab="recognize" class="tab-btn px-3.5 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs transition">📸 拍照识别</button>
+      <button data-tab="encyclopedia" class="tab-btn px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">📚 20 类百科</button>
+      <button data-tab="history" class="tab-btn px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">🕘 识别历史 <span id="histCount" class="ml-1 text-xs bg-slate-300/70 px-1.5 py-0.5 rounded-full">0</span></button>
+      <button data-tab="stats" class="tab-btn px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">📊 统计看板</button>
     </div>
   </div>
 
@@ -113,16 +114,47 @@
                 <p id="verdictSci" class="text-sm italic text-slate-500"></p>
               </div>
               <div class="text-right">
-                <div class="text-xs text-slate-500">置信度</div>
+                <div class="text-xs text-slate-500">模型把握度（置信度）</div>
                 <div id="verdictConf" class="text-2xl font-bold font-mono tabular-nums text-emerald-600"></div>
               </div>
             </div>
+
+            <!-- Plain-language confidence explanation -->
+            <div id="confHintBox" class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600"></div>
+
             <div id="rejectBanner" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800"></div>
 
             <!-- Top-5 Bars -->
             <div class="pt-3 border-t border-slate-100 space-y-2">
               <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Top-5 候选概率</div>
               <div id="top5List" class="space-y-2"></div>
+            </div>
+
+            <!-- F7 Feedback Loop -->
+            <div class="pt-3 border-t border-slate-100">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs text-slate-500">结果不准或遇到新物种？</span>
+                <button id="btnToggleFb" type="button" class="text-xs font-medium text-emerald-700 hover:underline">
+                  ✍️ 提交人工纠错反馈
+                </button>
+              </div>
+              <form id="fbForm" class="hidden mt-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select id="fbSelect" class="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white">
+                    <option value="">选择正确物种（或在右侧手填）</option>
+                  </select>
+                  <input id="fbCustom" type="text" placeholder="或手动输入正确植物名称…"
+                         class="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white" />
+                </div>
+                <input id="fbNote" type="text" placeholder="补充备注（可选，如拍摄部位、光照条件等）"
+                       class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white" />
+                <div class="flex items-center justify-between gap-2">
+                  <span id="fbStatus" class="text-xs text-slate-500">反馈仅进入候选池，需人工复核后才参与迭代</span>
+                  <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white">
+                    提交反馈
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
 
@@ -155,21 +187,46 @@
       <div id="encycGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
     </section>
 
-    <!-- Tab 3: History -->
+    <!-- Tab 3: History (F5) -->
     <section id="tab-history" class="hidden space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="text-sm text-slate-600">本地浏览器存储（不上传隐私），支持一键导出 CSV</div>
+      <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <select id="histFilterSpecies" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white">
+            <option value="">全部类别</option>
+          </select>
+          <input id="histSearch" type="text" placeholder="搜索文件名或物种…"
+                 class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white w-40" />
+          <input id="histStart" type="date" class="px-2 py-1.5 rounded-lg border border-slate-300 bg-white" title="起始日期" />
+          <span class="text-slate-400">至</span>
+          <input id="histEnd" type="date" class="px-2 py-1.5 rounded-lg border border-slate-300 bg-white" title="结束日期" />
+          <button id="btnApplyFilter" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white hover:bg-slate-900">筛选</button>
+        </div>
         <div class="flex gap-2">
           <button id="btnExportCsv" class="px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-700">⬇️ 导出 CSV</button>
-          <button id="btnClearHist" class="px-3 py-1.5 text-xs font-medium rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100">🗑️ 清空记录</button>
+          <button id="btnClearHist" class="px-3 py-1.5 text-xs font-medium rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100">🗑️ 清空本地</button>
         </div>
       </div>
       <div id="histList" class="space-y-2.5"></div>
     </section>
+
+    <!-- Tab 4: Stats Dashboard (F6) -->
+    <section id="tab-stats" class="hidden space-y-4">
+      <div id="statsKpis" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <h3 class="font-semibold text-sm text-slate-800">各物种识别频次与平均置信度</h3>
+          <div id="statsSpecies" class="space-y-2 text-xs"></div>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <h3 class="font-semibold text-sm text-slate-800">每日识别量与成功识别数趋势</h3>
+          <div id="statsDaily" class="space-y-2 text-xs"></div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer class="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
-    PlantLens · 基于 EfficientNet-B0 与 ONNX Runtime 的植物智能识别平台 · MIT License
+    PlantLens v2.1 · 基于 EfficientNet-B0 与 ONNX Runtime 的植物智能识别平台 · MIT License
   </footer>
 
   <script>
@@ -181,10 +238,14 @@
     const MARGIN = 0.15;
     const NEG_MASS_LIMIT = 0.55;
     const HIST_KEY = 'plantlens_history_v2';
+    const FB_KEY = 'plantlens_feedback_v2';
 
     let engineMode = 'checking'; // 'api' | 'web'
     let classesSpec = null;
     let ortSession = null;
+    let lastPrediction = null;
+    let lastFileName = '';
+    let cachedHistory = [];
 
     const $ = id => document.getElementById(id);
 
@@ -194,36 +255,36 @@
         const target = btn.dataset.tab;
         document.querySelectorAll('.tab-btn').forEach(b => {
           b.className = b === btn
-            ? 'tab-btn px-4 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs transition'
-            : 'tab-btn px-4 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition';
+            ? 'tab-btn px-3.5 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs transition'
+            : 'tab-btn px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition';
         });
-        ['recognize', 'encyclopedia', 'history'].forEach(t => {
+        ['recognize', 'encyclopedia', 'history', 'stats'].forEach(t => {
           $('tab-' + t).classList.toggle('hidden', t !== target);
         });
-        if (target === 'history') renderHistory();
+        if (target === 'history') loadAndRenderHistory();
+        if (target === 'stats') loadAndRenderStats();
       });
     });
 
     async function init() {
-      // Load encyclopedia
       try {
         const res = await fetch('./data/encyclopedia.json');
         classesSpec = await res.json();
+        populateSpeciesSelectors();
         renderEncyclopedia('');
       } catch (e) {
         console.error('Failed to load encyclopedia:', e);
       }
 
-      // Detect FastAPI backend vs GitHub Pages standalone mode
       try {
         const h = await fetch('/health', { signal: AbortSignal.timeout(1500) });
         if (h.ok) {
           const j = await h.json();
           if (j.status === 'ok') {
             engineMode = 'api';
-            $('engineBadge').textContent = `⚡ FastAPI CPU 后端 (${j.plant_classes || 20} 类)`;
+            $('engineBadge').textContent = `⚡ FastAPI + SQLite (${j.plant_classes || 20} 类)`;
             $('engineBadge').className = 'text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-medium';
-            updateHistCount();
+            await refreshHistCount();
             return;
           }
         }
@@ -232,7 +293,19 @@
       engineMode = 'web';
       $('engineBadge').textContent = '🌐 浏览器本地 ONNX 推理（零服务器）';
       $('engineBadge').className = 'text-xs px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 font-medium';
-      updateHistCount();
+      await refreshHistCount();
+    }
+
+    function populateSpeciesSelectors() {
+      if (!classesSpec) return;
+      const plants = classesSpec.classes.filter(c => !String(c.sci || '').startsWith('__'));
+      const fbSel = $('fbSelect');
+      const hfSel = $('histFilterSpecies');
+      plants.forEach(p => {
+        fbSel.insertAdjacentHTML('beforeend', `<option value="${p.zh}">${p.zh} (${p.sci})</option>`);
+        hfSel.insertAdjacentHTML('beforeend', `<option value="${p.zh}">${p.zh}</option>`);
+      });
+      hfSel.insertAdjacentHTML('beforeend', `<option value="暂未识别">暂未识别</option>`);
     }
 
     async function ensureOrtSession() {
@@ -246,7 +319,6 @@
     }
 
     function preprocessImage(img) {
-      // Resize shorter side to 288, then center crop 256x256
       const scale = RESIZE_SHORT / Math.min(img.naturalWidth, img.naturalHeight);
       const rw = Math.round(img.naturalWidth * scale);
       const rh = Math.round(img.naturalHeight * scale);
@@ -265,12 +337,9 @@
       const area = IMG_SIZE * IMG_SIZE;
       const floatData = new Float32Array(3 * area);
       for (let i = 0; i < area; i++) {
-        const r = data[i * 4] / 255.0;
-        const g = data[i * 4 + 1] / 255.0;
-        const b = data[i * 4 + 2] / 255.0;
-        floatData[i] = (r - MEAN[0]) / STD[0];
-        floatData[area + i] = (g - MEAN[1]) / STD[1];
-        floatData[2 * area + i] = (b - MEAN[2]) / STD[2];
+        floatData[i] = (data[i * 4] / 255.0 - MEAN[0]) / STD[0];
+        floatData[area + i] = (data[i * 4 + 1] / 255.0 - MEAN[1]) / STD[1];
+        floatData[2 * area + i] = (data[i * 4 + 2] / 255.0 - MEAN[2]) / STD[2];
       }
       return new ort.Tensor('float32', floatData, [1, 3, IMG_SIZE, IMG_SIZE]);
     }
@@ -282,14 +351,17 @@
       return exps.map(v => v / sum);
     }
 
+    function buildConfHint(conf, isOther) {
+      if (isOther) return '💡 把握度说明：模型把握不足或检测到非目标图像，已触发拒识保护，建议重新拍摄清晰主体或点击下方「提交纠错」。';
+      if (conf >= 0.85) return '💡 把握度说明：高度匹配（≥85%），植物形态特征与该物种高度吻合。';
+      return '💡 把握度说明：较可能匹配（60%–85%），建议结合下方百科的「形态特征」与「易混物种」二次核对。';
+    }
+
     function decideClient(probs) {
       const classes = classesSpec.classes;
       const plants = classes.filter(c => !String(c.sci || '').startsWith('__'));
       const negs = classes.filter(c => String(c.sci || '').startsWith('__'));
-      let plantMass = 0, negMass = 0;
-      let bestPlant = null, bestPlantP = -1;
-      let bestNegP = -1;
-      let shotP = 0, otherP = 0;
+      let plantMass = 0, negMass = 0, bestPlant = null, bestPlantP = -1, bestNegP = -1, shotP = 0, otherP = 0;
 
       plants.forEach(c => {
         const p = probs[c.id] || 0;
@@ -310,27 +382,26 @@
         .slice(0, 5);
 
       const kind = shotP >= otherP ? '手机截图' : '非目标植物';
-      const base = { confidence: Number((plantMass >= negMass ? bestPlantP : bestNegP).toFixed(4)), top5, engine: 'onnxruntime-web-wasm' };
+      const conf = Number((plantMass >= negMass ? bestPlantP : bestNegP).toFixed(4));
+      const base = { confidence: conf, top5, engine: 'onnxruntime-web-wasm' };
 
       if (negMass >= plantMass) {
-        return { ...base, label: -1, label_zh: '暂未识别', is_other: true, reason: `负类占优（负类 ${negMass.toFixed(2)} ≥ 植物类 ${plantMass.toFixed(2)}），更像「${kind}」` };
+        return { ...base, label: -1, label_zh: '暂未识别', is_other: true, confidence_hint: buildConfHint(conf, true), reason: `负类占优（负类 ${negMass.toFixed(2)} ≥ 植物类 ${plantMass.toFixed(2)}），更像「${kind}」` };
       }
       if (bestPlantP < THRESHOLD) {
-        return { ...base, label: -1, label_zh: '暂未识别', is_other: true, reason: `最高植物类置信度 ${(bestPlantP * 100).toFixed(1)}% < 阈值 ${THRESHOLD * 100}%` };
+        return { ...base, label: -1, label_zh: '暂未识别', is_other: true, confidence_hint: buildConfHint(conf, true), reason: `最高植物类置信度 ${(bestPlantP * 100).toFixed(1)}% < 阈值 ${THRESHOLD * 100}%` };
       }
       const lead = bestPlantP - bestNegP;
       if (lead < MARGIN || negMass >= NEG_MASS_LIMIT) {
-        return { ...base, label: -1, label_zh: '暂未识别', is_other: true, reason: `证据不足（领先负类 ${(lead * 100).toFixed(1)}%），更像「${kind}」` };
+        return { ...base, label: -1, label_zh: '暂未识别', is_other: true, confidence_hint: buildConfHint(conf, true), reason: `证据不足（领先负类 ${(lead * 100).toFixed(1)}%），更像「${kind}」` };
       }
-      return { ...base, label: bestPlant.id, label_zh: bestPlant.zh, is_other: false, encyclopedia: bestPlant };
+      return { ...base, label: bestPlant.id, label_zh: bestPlant.zh, is_other: false, confidence_hint: buildConfHint(conf, false), encyclopedia: bestPlant };
     }
 
     async function handleFile(file) {
       if (!file) return;
-      if (file.size > 10 * 1024 * 1024) {
-        alert('图片超过 10 MB 上限，请压缩后再试');
-        return;
-      }
+      if (file.size > 10 * 1024 * 1024) return alert('图片超过 10 MB 上限，请压缩后再试');
+      lastFileName = file.name;
       const url = URL.createObjectURL(file);
       $('previewImg').src = url;
       $('previewEmpty').classList.add('hidden');
@@ -361,13 +432,14 @@
           const t0 = performance.now();
           const tensor = preprocessImage($('previewImg'));
           const out = await sess.run({ [sess.inputNames[0]]: tensor });
-          const logits = out[sess.outputNames[0]].data;
-          const probs = softmax(logits);
+          const probs = softmax(out[sess.outputNames[0]].data);
           result = decideClient(probs);
           result.elapsed_ms = Number((performance.now() - t0).toFixed(1));
+          saveLocalHistory(result, file.name);
         }
-        renderResult(result, file.name);
-        saveHistory(result, file.name);
+        lastPrediction = result;
+        renderResult(result);
+        await refreshHistCount();
       } catch (err) {
         $('resultLoading').classList.add('hidden');
         $('resultIdle').classList.remove('hidden');
@@ -375,7 +447,7 @@
       }
     }
 
-    function renderResult(r, fileName) {
+    function renderResult(r) {
       $('resultLoading').classList.add('hidden');
       $('resultCard').classList.remove('hidden');
 
@@ -389,6 +461,7 @@
       $('verdictSci').textContent = (!isOther && r.encyclopedia) ? r.encyclopedia.sci : '超出 20 类范围或置信度不足';
       $('verdictConf').textContent = ((r.confidence || 0) * 100).toFixed(1) + '%';
       $('verdictConf').className = `text-2xl font-bold font-mono tabular-nums ${isOther ? 'text-amber-600' : 'text-emerald-600'}`;
+      $('confHintBox').textContent = r.confidence_hint || buildConfHint(r.confidence || 0, isOther);
 
       if (isOther && r.reason) {
         $('rejectBanner').textContent = '判定原因：' + r.reason;
@@ -396,6 +469,14 @@
       } else {
         $('rejectBanner').classList.add('hidden');
       }
+
+      // Auto-expand feedback form on rejection or low confidence (<0.75)
+      $('fbForm').classList.toggle('hidden', !(isOther || (r.confidence || 0) < 0.75));
+      $('fbSelect').value = '';
+      $('fbCustom').value = '';
+      $('fbNote').value = '';
+      $('fbStatus').textContent = '反馈仅进入候选池，需人工复核后才参与迭代';
+      $('fbStatus').className = 'text-xs text-slate-500';
 
       $('top5List').innerHTML = (r.top5 || []).map((item, idx) => {
         const pct = (item.prob * 100).toFixed(1);
@@ -425,6 +506,36 @@
       }
     }
 
+    // Feedback submit
+    $('btnToggleFb').onclick = () => $('fbForm').classList.toggle('hidden');
+    $('fbForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const label = ($('fbCustom').value.trim() || $('fbSelect').value.trim());
+      if (!label) return alert('请选择或输入正确的植物名称');
+      const note = $('fbNote').value.trim();
+      if (engineMode === 'api') {
+        const fd = new FormData();
+        fd.append('image_id', lastFileName || 'upload.jpg');
+        fd.append('label', label);
+        if (lastPrediction && lastPrediction.prediction_id) fd.append('prediction_id', lastPrediction.prediction_id);
+        if (note) fd.append('note', note);
+        const resp = await fetch('/feedback', { method: 'POST', body: fd });
+        const j = await resp.json();
+        if (resp.ok) {
+          $('fbStatus').textContent = '✅ 已提交至人工复核候选池（ID: ' + j.id.slice(0, 8) + '）';
+          $('fbStatus').className = 'text-xs text-emerald-700 font-medium';
+        } else {
+          alert(j.message || '提交失败');
+        }
+      } else {
+        const list = JSON.parse(localStorage.getItem(FB_KEY) || '[]');
+        list.unshift({ time: new Date().toISOString(), file: lastFileName, label, note });
+        localStorage.setItem(FB_KEY, JSON.stringify(list.slice(0, 100)));
+        $('fbStatus').textContent = '✅ 已暂存至本地反馈记录（连接 FastAPI 后端时将自动入库）';
+        $('fbStatus').className = 'text-xs text-emerald-700 font-medium';
+      }
+    };
+
     function renderEncyclopedia(query) {
       if (!classesSpec) return;
       const q = query.trim().toLowerCase();
@@ -447,43 +558,165 @@
         </div>`).join('');
     }
 
-    function getHistory() {
+    // Local history helpers
+    function getLocalHistory() {
       try { return JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); } catch { return []; }
     }
-    function saveHistory(r, fileName) {
-      const list = getHistory();
+    function saveLocalHistory(r, fileName) {
+      const list = getLocalHistory();
       list.unshift({
-        time: new Date().toLocaleString('zh-CN'),
-        file: fileName,
-        label: r.label_zh,
-        confidence: ((r.confidence || 0) * 100).toFixed(1) + '%',
-        is_other: r.is_other,
-        ms: r.elapsed_ms ?? '-'
+        id: 'local_' + Date.now(),
+        created_at: new Date().toISOString().slice(0, 19),
+        filename: fileName,
+        label_zh: r.label_zh,
+        confidence: r.confidence || 0,
+        is_other: Boolean(r.is_other),
+        elapsed_ms: r.elapsed_ms ?? 0
       });
-      localStorage.setItem(HIST_KEY, JSON.stringify(list.slice(0, 100)));
-      updateHistCount();
+      localStorage.setItem(HIST_KEY, JSON.stringify(list.slice(0, 200)));
     }
-    function updateHistCount() {
-      $('histCount').textContent = getHistory().length;
+
+    async function refreshHistCount() {
+      if (engineMode === 'api') {
+        try {
+          const r = await fetch('/history?limit=1');
+          const j = await r.json();
+          $('histCount').textContent = j.total ?? 0;
+          return;
+        } catch (_) {}
+      }
+      $('histCount').textContent = getLocalHistory().length;
     }
-    function renderHistory() {
-      const list = getHistory();
-      if (!list.length) {
-        $('histList').innerHTML = '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">暂无识别记录，先去「拍照识别」试一张吧～</div>';
+
+    async function loadAndRenderHistory() {
+      const sp = $('histFilterSpecies').value;
+      const q = $('histSearch').value.trim();
+      const s = $('histStart').value;
+      const e = $('histEnd').value;
+
+      if (engineMode === 'api') {
+        const params = new URLSearchParams({ limit: '100' });
+        if (sp) params.set('label', sp);
+        if (q) params.set('q', q);
+        if (s) params.set('start_date', s);
+        if (e) params.set('end_date', e);
+        const r = await fetch('/history?' + params.toString());
+        const j = await r.json();
+        cachedHistory = j.items || [];
+        $('histCount').textContent = j.total ?? cachedHistory.length;
+      } else {
+        cachedHistory = getLocalHistory().filter(it => {
+          const d = (it.created_at || '').slice(0, 10);
+          if (sp && it.label_zh !== sp) return false;
+          if (q && !`${it.filename} ${it.label_zh}`.toLowerCase().includes(q.toLowerCase())) return false;
+          if (s && d < s) return false;
+          if (e && d > e) return false;
+          return true;
+        });
+      }
+
+      if (!cachedHistory.length) {
+        $('histList').innerHTML = '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">暂无符合条件的识别记录</div>';
         return;
       }
-      $('histList').innerHTML = list.map(it => `
+      $('histList').innerHTML = cachedHistory.map(it => `
         <div class="bg-white rounded-xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div>
-            <span class="font-bold text-sm ${it.is_other ? 'text-amber-700' : 'text-emerald-700'}">${it.label}</span>
-            <span class="text-slate-400 ml-2">${it.file}</span>
+            <span class="font-bold text-sm ${it.is_other ? 'text-amber-700' : 'text-emerald-700'}">${it.label_zh}</span>
+            <span class="text-slate-400 ml-2">${it.filename}</span>
           </div>
           <div class="flex items-center gap-3 font-mono text-slate-600">
-            <span>置信度 ${it.confidence}</span>
-            <span>${it.ms} ms</span>
-            <span class="text-slate-400">${it.time}</span>
+            <span>置信度 ${(Number(it.confidence) * 100).toFixed(1)}%</span>
+            <span>${it.elapsed_ms} ms</span>
+            <span class="text-slate-400">${(it.created_at || '').replace('T', ' ').slice(0, 19)}</span>
+            <button data-del="${it.id}" class="del-hist text-rose-600 hover:underline font-sans">删除</button>
           </div>
         </div>`).join('');
+
+      document.querySelectorAll('.del-hist').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.dataset.del;
+          if (engineMode === 'api') {
+            await fetch('/history/' + encodeURIComponent(id), { method: 'DELETE' });
+          } else {
+            const list = getLocalHistory().filter(x => x.id !== id);
+            localStorage.setItem(HIST_KEY, JSON.stringify(list));
+          }
+          await loadAndRenderHistory();
+          await refreshHistCount();
+        };
+      });
+    }
+
+    async function loadAndRenderStats() {
+      let st;
+      if (engineMode === 'api') {
+        const r = await fetch('/stats?days=14');
+        st = await r.json();
+      } else {
+        const list = getLocalHistory();
+        const fb = JSON.parse(localStorage.getItem(FB_KEY) || '[]');
+        const total = list.length;
+        const rec = list.filter(x => !x.is_other).length;
+        const bySp = {};
+        const byDay = {};
+        list.forEach(x => {
+          bySp[x.label_zh] = bySp[x.label_zh] || { count: 0, confSum: 0 };
+          bySp[x.label_zh].count++; bySp[x.label_zh].confSum += Number(x.confidence || 0);
+          const d = (x.created_at || '').slice(0, 10) || 'today';
+          byDay[d] = byDay[d] || { total: 0, recognized: 0 };
+          byDay[d].total++; if (!x.is_other) byDay[d].recognized++;
+        });
+        st = {
+          total_predictions: total,
+          recognized_count: rec,
+          recognition_rate: total ? rec / total : 0,
+          avg_elapsed_ms: total ? (list.reduce((a, b) => a + Number(b.elapsed_ms || 0), 0) / total) : 0,
+          feedback_count: fb.length,
+          by_species: Object.entries(bySp).map(([k, v]) => ({ label_zh: k, count: v.count, avg_confidence: v.confSum / v.count })).sort((a, b) => b.count - a.count),
+          daily: Object.entries(byDay).sort().map(([d, v]) => ({ day: d, ...v })),
+        };
+      }
+
+      $('statsKpis').innerHTML = [
+        { k: '累计识别次数', v: st.total_predictions, sub: `成功识别 ${st.recognized_count} 次` },
+        { k: '有效识别率', v: (st.recognition_rate * 100).toFixed(1) + '%', sub: '排除低置信度与负类拒识' },
+        { k: '平均推理耗时', v: Number(st.avg_elapsed_ms || 0).toFixed(1) + ' ms', sub: '目标 P95 ≤ 1500 ms' },
+        { k: '人工纠错反馈', v: st.feedback_count, sub: '均已入候选池待复核' },
+      ].map(c => `
+        <div class="bg-white rounded-2xl border border-slate-200 p-4">
+          <div class="text-xs text-slate-500">${c.k}</div>
+          <div class="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">${c.v}</div>
+          <div class="text-xs text-slate-400 mt-1">${c.sub}</div>
+        </div>`).join('');
+
+      const maxSp = Math.max(1, ...(st.by_species || []).map(x => x.count));
+      $('statsSpecies').innerHTML = (st.by_species && st.by_species.length)
+        ? st.by_species.map(x => `
+          <div class="space-y-1">
+            <div class="flex justify-between">
+              <span class="font-medium text-slate-800">${x.label_zh}</span>
+              <span class="font-mono text-slate-500">${x.count} 次 · 均置信 ${(x.avg_confidence * 100).toFixed(1)}%</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+              <div class="h-full rounded-full bg-emerald-500" style="width:${Math.round(x.count / maxSp * 100)}%"></div>
+            </div>
+          </div>`).join('')
+        : '<div class="text-slate-400 py-6 text-center">暂无识别统计数据</div>';
+
+      const maxDay = Math.max(1, ...(st.daily || []).map(x => x.total));
+      $('statsDaily').innerHTML = (st.daily && st.daily.length)
+        ? st.daily.map(d => `
+          <div class="space-y-1">
+            <div class="flex justify-between">
+              <span class="font-mono text-slate-700">${d.day}</span>
+              <span class="font-mono text-slate-500">共 ${d.total} 次（成功 ${d.recognized}）</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+              <div class="h-full rounded-full bg-sky-500" style="width:${Math.round(d.total / maxDay * 100)}%"></div>
+            </div>
+          </div>`).join('')
+        : '<div class="text-slate-400 py-6 text-center">暂无日趋势数据</div>';
     }
 
     // Event bindings
@@ -494,17 +727,15 @@
     $('camInput').onchange = e => handleFile(e.target.files[0]);
     $('dropZone').ondragover = e => { e.preventDefault(); $('dropZone').classList.add('drop-active'); };
     $('dropZone').ondragleave = () => $('dropZone').classList.remove('drop-active');
-    $('dropZone').ondrop = e => {
-      e.preventDefault(); $('dropZone').classList.remove('drop-active');
-      handleFile(e.dataTransfer.files[0]);
-    };
+    $('dropZone').ondrop = e => { e.preventDefault(); $('dropZone').classList.remove('drop-active'); handleFile(e.dataTransfer.files[0]); };
     $('searchEncyc').oninput = e => renderEncyclopedia(e.target.value);
-    $('btnClearHist').onclick = () => { localStorage.removeItem(HIST_KEY); updateHistCount(); renderHistory(); };
+    $('btnApplyFilter').onclick = loadAndRenderHistory;
+    $('histFilterSpecies').onchange = loadAndRenderHistory;
+    $('btnClearHist').onclick = () => { localStorage.removeItem(HIST_KEY); refreshHistCount(); loadAndRenderHistory(); };
     $('btnExportCsv').onclick = () => {
-      const list = getHistory();
-      if (!list.length) return alert('暂无记录可导出');
+      if (!cachedHistory.length) return alert('暂无记录可导出');
       const header = '时间,文件名,识别结果,置信度,耗时ms\n';
-      const rows = list.map(i => `"${i.time}","${i.file}","${i.label}","${i.confidence}","${i.ms}"`).join('\n');
+      const rows = cachedHistory.map(i => `"${i.created_at}","${i.filename}","${i.label_zh}","${(Number(i.confidence)*100).toFixed(1)}%","${i.elapsed_ms}"`).join('\n');
       const blob = new Blob(['\uFEFF' + header + rows], { type: 'text/csv;charset=utf-8;' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);

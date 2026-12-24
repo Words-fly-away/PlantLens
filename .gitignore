@@ -16,5 +16,8 @@ export/
 *.zip
 *.tar.gz
 api/feedback/
+api/data/
+samples/
+*.db
 .DS_Store
 Thumbs.db

@@ -334,6 +334,8 @@ def get_feedback_image(feedback_id: str):
         return JSONResponse(status_code=404, content={"error": "not_found"})
     p = Path(fb["image_path"])
     if not p.exists():
+        p = FEEDBACK_DIR / fb["image_path"]
+    if not p.exists():
         return JSONResponse(status_code=404, content={"error": "file_missing"})
     return FileResponse(str(p), media_type="image/jpeg")
 

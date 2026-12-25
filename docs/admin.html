@@ -64,6 +64,7 @@
       <!-- Tabs -->
       <div class="inline-flex p-1 rounded-xl bg-slate-200/70 text-sm font-medium overflow-x-auto max-w-full">
         <button data-tab="review" class="atab px-3.5 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs">✅ 人工审核通道</button>
+        <button data-tab="records" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">📋 识别记录</button>
         <button data-tab="classes" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">📖 词条热维护</button>
         <button data-tab="models" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">🔄 模型热切换</button>
         <button data-tab="audit" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">🛡️ 审计与邀请账号</button>
@@ -87,6 +88,39 @@
           <span id="fbSummary" class="text-xs text-slate-500"></span>
         </div>
         <div id="fbList" class="space-y-3"></div>
+      </div>
+
+      <!-- Tab 1.5: Recognition Records -->
+      <div id="panel-records" class="hidden space-y-4">
+        <div id="recStats" class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs"></div>
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="recQuery" type="text" placeholder="搜索文件名/物种 (如 plantnet)…" class="px-2.5 py-1.5 rounded-lg border border-slate-300 w-52" />
+            <select id="recFilter" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white">
+              <option value="all">全部记录</option>
+              <option value="ok">仅看已识别</option>
+              <option value="rej">仅看拒识/暂未识别</option>
+            </select>
+            <button id="btnReloadRec" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white hover:bg-slate-900">筛选 / 刷新</button>
+            <button id="btnExportRecCsv" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700">📥 导出 CSV</button>
+          </div>
+          <span id="recSummary" class="text-slate-500"></span>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+              <tr>
+                <th class="px-3 py-2.5">时间</th>
+                <th class="px-3 py-2.5">样本文件名</th>
+                <th class="px-3 py-2.5">识别结果</th>
+                <th class="px-3 py-2.5">置信度</th>
+                <th class="px-3 py-2.5">耗时</th>
+                <th class="px-3 py-2.5">状态 / 判定说明</th>
+              </tr>
+            </thead>
+            <tbody id="recTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
       </div>
 
       <!-- Tab 2: Encyclopedia Editor -->
@@ -180,8 +214,9 @@
             ? 'atab px-3.5 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs'
             : 'atab px-3.5 py-1.5 rounded-lg text-slate-600';
         });
-        ['review', 'classes', 'models', 'audit', 'reports'].forEach(p => $('panel-' + p).classList.toggle('hidden', p !== t));
+        ['review', 'records', 'classes', 'models', 'audit', 'reports'].forEach(p => $('panel-' + p).classList.toggle('hidden', p !== t));
         if (t === 'review') loadFeedbacks();
+        if (t === 'records') loadAdminRecords();
         if (t === 'classes') loadClassesEditor();
         if (t === 'models') loadModels();
         if (t === 'audit') loadAuditAndUsers();
@@ -353,6 +388,50 @@
         });
         await loadReports();
       } catch (e) { alert(e.message); }
+    };
+
+    let cachedAdminRecords = [];
+    async function loadAdminRecords() {
+      const q = ($('recQuery').value || '').trim();
+      const mode = $('recFilter').value;
+      const ps = new URLSearchParams({ limit: '200' });
+      if (q) ps.set('q', q);
+      const [hData, sData] = await Promise.all([
+        fetch('/history?' + ps.toString()).then(r => r.json()),
+        fetch('/stats').then(r => r.json()),
+      ]);
+      const items = (hData.items || []).filter(it =>
+        mode === 'all' ? true : (mode === 'rej' ? it.is_other : !it.is_other)
+      );
+      cachedAdminRecords = items;
+      $('recStats').innerHTML = `
+        <div class="bg-white rounded-xl border border-slate-200 p-3"><div class="text-slate-500">累计识别</div><div class="text-lg font-bold text-slate-900 mt-0.5">${sData.total_predictions || 0}</div></div>
+        <div class="bg-white rounded-xl border border-slate-200 p-3"><div class="text-slate-500">成功识别</div><div class="text-lg font-bold text-emerald-700 mt-0.5">${sData.recognized_count || 0}</div></div>
+        <div class="bg-white rounded-xl border border-slate-200 p-3"><div class="text-slate-500">触发拒识</div><div class="text-lg font-bold text-amber-600 mt-0.5">${sData.rejected_count || 0}</div></div>
+        <div class="bg-white rounded-xl border border-slate-200 p-3"><div class="text-slate-500">平均耗时</div><div class="text-lg font-bold text-sky-700 mt-0.5">${(sData.avg_elapsed_ms || 0).toFixed(1)} ms</div></div>`;
+      $('recSummary').textContent = `当前显示 ${items.length} 条记录`;
+      const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      $('recTableBody').innerHTML = items.length ? items.map(it => `
+        <tr class="hover:bg-slate-50">
+          <td class="px-3 py-2 font-mono text-slate-400 whitespace-nowrap">${esc((it.created_at || '').replace('T', ' ').slice(0, 19))}</td>
+          <td class="px-3 py-2 font-mono text-slate-700 max-w-[240px] truncate" title="${esc(it.filename)}">${esc(it.filename)}</td>
+          <td class="px-3 py-2 font-semibold ${it.is_other ? 'text-amber-700' : 'text-emerald-700'}">${esc(it.label_zh)}</td>
+          <td class="px-3 py-2 font-mono">${((it.confidence || 0) * 100).toFixed(1)}%</td>
+          <td class="px-3 py-2 font-mono text-slate-500">${(it.elapsed_ms || 0).toFixed(1)} ms</td>
+          <td class="px-3 py-2 text-slate-500">${it.is_other ? esc(it.reason || '拒识保护') : '<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">通过</span>'}</td>
+        </tr>`).join('') : '<tr><td colspan="6" class="px-3 py-8 text-center text-slate-400">暂无符合条件的识别记录</td></tr>';
+    }
+
+    $('btnReloadRec').onclick = loadAdminRecords;
+    $('recFilter').onchange = loadAdminRecords;
+    $('btnExportRecCsv').onclick = () => {
+      const header = ['时间', '文件名', '识别结果', '置信度', '耗时ms', '是否拒识', '判定说明'];
+      const rows = cachedAdminRecords.map(r => [r.created_at, r.filename, r.label_zh, (r.confidence || 0).toFixed(4), r.elapsed_ms, r.is_other ? '是' : '否', r.reason || '']);
+      const csv = '\uFEFF' + [header, ...rows].map(a => a.map(x => `"${String(x ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = 'plantlens_admin_records.csv';
+      a.click();
     };
 
     $('btnFillDemo').onclick = () => { $('uInput').value = 'admin'; $('pInput').value = 'PlantLens2026!'; };

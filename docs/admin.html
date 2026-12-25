@@ -88,6 +88,19 @@
           </div>
           <span id="fbSummary" class="text-xs text-slate-500"></span>
         </div>
+        <div id="reviewAlBanner" class="hidden bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <span id="reviewAlTitle" class="font-bold text-emerald-800">🤖 检测到陌生类别，已自动触发自主学习…</span>
+            <div class="flex items-center gap-2">
+              <span id="reviewAlPct" class="font-mono text-emerald-700">0%</span>
+              <button type="button" onclick="document.querySelector('[data-tab=autolearn]').click()" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700">查看知识库 →</button>
+            </div>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-emerald-100 overflow-hidden">
+            <div id="reviewAlBar" class="h-full bg-emerald-600 transition-all duration-300" style="width:0%"></div>
+          </div>
+          <div id="reviewAlLastLog" class="font-mono text-[11px] text-emerald-900 truncate"></div>
+        </div>
         <div id="fbList" class="space-y-3"></div>
       </div>
 
@@ -322,15 +335,41 @@
       }).join('');
     }
 
+    let reviewAlTimer = null;
+    async function pollReviewAutoLearn(jobId, label) {
+      try {
+        const { job } = await apiFetch('/admin/autolearn/jobs/' + encodeURIComponent(jobId));
+        $('reviewAlBanner').classList.remove('hidden');
+        $('reviewAlPct').textContent = (job.progress || 0) + '%';
+        $('reviewAlBar').style.width = (job.progress || 0) + '%';
+        const logs = job.logs || [];
+        $('reviewAlLastLog').textContent = logs.length ? logs[logs.length - 1] : '自主学习运行中…';
+        if (job.status === 'running') {
+          $('reviewAlTitle').textContent = `🤖 陌生类别「${label}」审核通过，正在自动爬取百科与 Pl@ntNet 图片训练中…`;
+          reviewAlTimer = setTimeout(() => pollReviewAutoLearn(jobId, label), 1200);
+        } else if (job.status === 'done') {
+          $('reviewAlTitle').textContent = `🎉 陌生类别「${label}」自主学习已完成！已入库并支持实时识别`;
+          await loadFeedbacks();
+        } else {
+          $('reviewAlTitle').textContent = `⚠️ 陌生类别「${label}」自主学习未完成：${job.error || '请查看自动学习页日志'}`;
+        }
+      } catch (_) {}
+    }
+
     window.reviewItem = async (id, decision) => {
       const comment = ($('cmt-' + id) || {}).value || '';
       try {
-        await apiFetch(`/admin/feedbacks/${encodeURIComponent(id)}/review`, {
+        const res = await apiFetch(`/admin/feedbacks/${encodeURIComponent(id)}/review`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ decision, comment }),
         });
         await loadFeedbacks();
+        if (res.autolearn_triggered && res.autolearn_job_id) {
+          if (reviewAlTimer) clearTimeout(reviewAlTimer);
+          const lbl = (res.item && res.item.suggested_label) || '新物种';
+          pollReviewAutoLearn(res.autolearn_job_id, lbl);
+        }
       } catch (e) { alert('操作失败：' + e.message); }
     };
 

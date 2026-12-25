@@ -466,20 +466,54 @@ def admin_review_feedback(
     emb = None
     if decision == "approved":
         fb = db.get_feedback(feedback_id)
-        if fb and fb.get("image_path") and Path(fb["image_path"]).exists():
-            try:
-                raw = Path(fb["image_path"]).read_bytes()
-                probs = predictor.predict(preprocess(raw))[0] if predictor.ready else None
-                emb = extract_embedding(raw, probs)
-            except Exception:  # noqa: BLE001
-                emb = None
+        if fb and fb.get("image_path"):
+            p = Path(fb["image_path"])
+            if not p.exists():
+                p = FEEDBACK_DIR / fb["image_path"]
+            if p.exists():
+                try:
+                    raw = p.read_bytes()
+                    probs = predictor.predict(preprocess(raw))[0] if predictor.ready else None
+                    emb = extract_embedding(raw, probs)
+                except Exception:  # noqa: BLE001
+                    emb = None
 
     updated = db.review_feedback(feedback_id, decision=decision, reviewer=admin["sub"], comment=comment, embedding=emb)
     if not updated:
         return JSONResponse(status_code=404, content={"error": "not_found", "message": "未找到该反馈记录"})
+
+    # 陌生类别审核通过后自动触发自主学习（联网爬百科 + Pl@ntNet 采图 + 特征训练）
+    autolearn_job = None
+    if decision == "approved" and os.environ.get("PLANTLENS_AUTOLEARN_ON_REVIEW", "1") == "1":
+        lbl = str(updated.get("suggested_label") or "").strip()
+        known_zh = {str(c.get("zh", "")).strip() for c in CLASSES.values()}
+        neg_keywords = ("截图", "非目标", "非植物", "未知", "无关", "动物", "猫", "狗")
+        already_learned = any(x.get("zh") == lbl for x in autolearn_mgr.list_learned_species())
+        already_running = any(
+            j.get("status") == "running" and lbl in (j.get("queries") or [])
+            for j in autolearn_mgr.list_jobs()
+        )
+        if lbl and lbl not in known_zh and not any(k in lbl for k in neg_keywords) and not already_learned and not already_running:
+            try:
+                autolearn_job = autolearn_mgr.start_job(
+                    queries=[lbl],
+                    samples_per_species=int(os.environ.get("PLANTLENS_AUTOLEARN_SAMPLES", "10")),
+                    actor=admin["sub"],
+                )
+            except Exception:  # noqa: BLE001
+                autolearn_job = None
+
     detail = f"{updated.get('suggested_label')} | memory={'on' if emb else 'off'}"
+    if autolearn_job:
+        detail += f" | autolearn_job={autolearn_job['id']}"
     db.add_audit_log(admin["sub"], f"review_{decision}", feedback_id, detail)
-    return {"ok": True, "memory_indexed": bool(emb), "item": updated}
+    return {
+        "ok": True,
+        "memory_indexed": bool(emb),
+        "autolearn_triggered": autolearn_job is not None,
+        "autolearn_job_id": autolearn_job["id"] if autolearn_job else None,
+        "item": updated,
+    }
 
 
 @app.put("/admin/classes/{class_id}")

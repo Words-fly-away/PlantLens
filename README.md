@@ -118,17 +118,19 @@
 
 ## 🚀 快速启动
 
-### 方式 1：在线免安装体验（推荐）
-直接打开：**https://words-fly-away.github.io/PlantLens/**（浏览器本地 ONNX 推理 + Supabase 实时社区，手机/电脑均可使用）。
+### 方式 1：公网在线免安装体验（直接发给别人使用，推荐）
+任何人用手机或电脑直接打开：[**https://words-fly-away.github.io/PlantLens/**](https://words-fly-away.github.io/PlantLens/)
+- 浏览器本地 ONNX 推理（零服务器、不用下载代码）+ **Supabase Realtime 跨设备实时社区**。
 
-### 方式 2：Windows 一键启动全栈版（含管理后台与自动学习）
+### 方式 2：Windows 一键启动全栈版（在自己电脑本地运行，含管理后台与自动学习）
 ```bat
 git clone https://github.com/Words-fly-away/PlantLens.git
 cd PlantLens
 start.bat
 ```
-- 识图前台：**http://localhost:8000**
-- 管理员后台：**http://localhost:8000/admin.html**（默认账号 `admin` / `PlantLens2026!`）
+- 识图前台：[`http://localhost:8000`](http://localhost:8000)（仅指当前运行该服务的电脑）
+- 管理员后台：[`http://localhost:8000/admin.html`](http://localhost:8000/admin.html)（默认账号 `admin` / `PlantLens2026!`）
+- > 💡 **说明**：`localhost` 只代表你自己的本机。若要在**同一 Wi-Fi / 校园网**内给他人访问管理后台，将 `localhost` 换成运行电脑的局域网 IP（如 `http://192.168.x.x:8000`）；若要**外网 24 小时访问**，请使用下方 Docker 部署到云服务器或容器平台。
 
 ### 方式 3：Docker Compose 一键部署
 ```bash

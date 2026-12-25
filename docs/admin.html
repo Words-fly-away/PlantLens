@@ -64,6 +64,7 @@
       <!-- Tabs -->
       <div class="inline-flex p-1 rounded-xl bg-slate-200/70 text-sm font-medium overflow-x-auto max-w-full">
         <button data-tab="review" class="atab px-3.5 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs">✅ 人工审核通道</button>
+        <button data-tab="autolearn" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">🤖 自动学习引擎</button>
         <button data-tab="records" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">📋 识别记录</button>
         <button data-tab="classes" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">📖 词条热维护</button>
         <button data-tab="models" class="atab px-3.5 py-1.5 rounded-lg text-slate-600">🔄 模型热切换</button>
@@ -88,6 +89,55 @@
           <span id="fbSummary" class="text-xs text-slate-500"></span>
         </div>
         <div id="fbList" class="space-y-3"></div>
+      </div>
+
+      <!-- Tab 1.2: Auto-Learn Engine -->
+      <div id="panel-autolearn" class="hidden space-y-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="font-bold text-slate-900 text-base">🤖 全自动联网学习引擎（百科爬取 → Pl@ntNet 采图 → 特征训练）</h2>
+              <p class="text-xs text-slate-500 mt-0.5">输入植物中文名或拉丁学名，系统将自动从维基百科 + GBIF 获取百科与学名，再去 Pl@ntNet 爬取野外观测原图，完成特征提取、80/20 留出集验证并即时写入视觉记忆库（同时可导出 ZIP 送入 Colab GPU 微调权重）。</p>
+            </div>
+            <button id="btnAlExportZip" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium">📦 导出增量微调包 (ZIP)</button>
+          </div>
+          <form id="alForm" class="flex flex-wrap items-center gap-2.5 text-xs">
+            <input id="alInput" type="text" required placeholder="输入植物名，多个用逗号隔开（如：梅花, 牡丹, 桃花）"
+                   class="flex-1 min-w-[260px] px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:border-emerald-500" />
+            <select id="alCount" class="px-2.5 py-2 rounded-xl border border-slate-300 bg-white">
+              <option value="6">每类采 6 张（快速）</option>
+              <option value="10" selected>每类采 10 张（推荐）</option>
+              <option value="15">每类采 15 张</option>
+              <option value="20">每类采 20 张</option>
+            </select>
+            <button id="btnAlStart" type="submit" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">🚀 启动自动学习</button>
+          </form>
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+            <span>快捷填入：</span>
+            <button type="button" onclick="$('alInput').value='梅花'" class="px-2 py-0.5 rounded-full bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700">梅花</button>
+            <button type="button" onclick="$('alInput').value='牡丹'" class="px-2 py-0.5 rounded-full bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700">牡丹</button>
+            <button type="button" onclick="$('alInput').value='桃花, 茉莉花'" class="px-2 py-0.5 rounded-full bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700">桃花, 茉莉花</button>
+            <button type="button" onclick="$('alInput').value='银杏, 杜鹃'" class="px-2 py-0.5 rounded-full bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700">银杏, 杜鹃（跨平台强化）</button>
+          </div>
+          <div id="alProgressBox" class="hidden space-y-2 pt-2 border-t border-slate-100">
+            <div class="flex items-center justify-between text-xs">
+              <span id="alStageText" class="font-semibold text-emerald-700">准备中…</span>
+              <span id="alPctText" class="font-mono text-slate-500">0%</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+              <div id="alBar" class="h-full bg-emerald-500 transition-all duration-300" style="width:0%"></div>
+            </div>
+            <pre id="alLogs" class="p-3 rounded-xl bg-slate-900 text-emerald-300 text-[11px] leading-relaxed max-h-52 overflow-y-auto whitespace-pre-wrap"></pre>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="font-semibold text-sm text-slate-900">🌱 已自动学习物种知识库</h3>
+            <button id="btnReloadAl" class="text-xs text-emerald-700 hover:underline">刷新列表</button>
+          </div>
+          <div id="alSpeciesList" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs"></div>
+        </div>
       </div>
 
       <!-- Tab 1.5: Recognition Records -->
@@ -214,8 +264,9 @@
             ? 'atab px-3.5 py-1.5 rounded-lg bg-white text-emerald-700 shadow-xs'
             : 'atab px-3.5 py-1.5 rounded-lg text-slate-600';
         });
-        ['review', 'records', 'classes', 'models', 'audit', 'reports'].forEach(p => $('panel-' + p).classList.toggle('hidden', p !== t));
+        ['review', 'autolearn', 'records', 'classes', 'models', 'audit', 'reports'].forEach(p => $('panel-' + p).classList.toggle('hidden', p !== t));
         if (t === 'review') loadFeedbacks();
+        if (t === 'autolearn') loadAutoLearnSpecies();
         if (t === 'records') loadAdminRecords();
         if (t === 'classes') loadClassesEditor();
         if (t === 'models') loadModels();
@@ -389,6 +440,76 @@
         await loadReports();
       } catch (e) { alert(e.message); }
     };
+
+    // Auto-Learn Engine UI
+    let alPollTimer = null;
+    async function loadAutoLearnSpecies() {
+      try {
+        const data = await apiFetch('/admin/autolearn/species');
+        const items = data.items || [];
+        const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        $('alSpeciesList').innerHTML = items.length ? items.map(sp => `
+          <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div><b class="text-sm text-slate-900">${esc(sp.zh)}</b> <span class="italic text-slate-500 ml-1">${esc(sp.sci)}</span></div>
+              <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-medium">${sp.sample_count || 0} 张 Pl@ntNet</span>
+            </div>
+            <div class="text-slate-500">${esc(sp.family)} · ${esc(sp.bloom)}</div>
+            <p class="text-slate-700 leading-relaxed">${esc(sp.features)}</p>
+            <div class="flex items-center justify-between pt-1 text-[11px] text-slate-400">
+              <span>验证质心相似度：<b>${(((sp.val_metrics || {}).val_centroid_sim || 0) * 100).toFixed(1)}%</b> · 耗时 ${(sp.val_metrics || {}).train_ms || 0} ms</span>
+              ${sp.source_url ? `<a href="${esc(sp.source_url)}" target="_blank" class="text-emerald-700 hover:underline">百科来源 ↗</a>` : ''}
+            </div>
+          </div>`).join('') : '<div class="col-span-2 text-center text-slate-400 py-6">暂未执行过自动学习，请在上方输入植物名点击「🚀 启动自动学习」</div>';
+      } catch (e) { console.warn(e); }
+    }
+
+    async function pollAutoLearnJob(jobId) {
+      try {
+        const { job } = await apiFetch('/admin/autolearn/jobs/' + encodeURIComponent(jobId));
+        const stageMap = { init: '初始化任务…', crawling_info: '🌐 联网爬取植物百科与学名…', crawling_plantnet: '📸 从 Pl@ntNet 爬取野外观测原图…', training: '🧠 提取特征并训练原型记忆库…', done: '✅ 自动学习完成！', failed: '❌ 任务异常' };
+        $('alStageText').textContent = stageMap[job.stage] || job.stage;
+        $('alPctText').textContent = (job.progress || 0) + '%';
+        $('alBar').style.width = (job.progress || 0) + '%';
+        $('alLogs').textContent = (job.logs || []).join('\n');
+        $('alLogs').scrollTop = $('alLogs').scrollHeight;
+        if (job.status === 'running') {
+          alPollTimer = setTimeout(() => pollAutoLearnJob(jobId), 1200);
+        } else {
+          $('btnAlStart').disabled = false;
+          $('btnAlStart').textContent = '🚀 启动自动学习';
+          await loadAutoLearnSpecies();
+        }
+      } catch (e) {
+        $('btnAlStart').disabled = false;
+        $('btnAlStart').textContent = '🚀 启动自动学习';
+      }
+    }
+
+    $('alForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const queries = $('alInput').value.trim();
+      if (!queries) return;
+      if (alPollTimer) clearTimeout(alPollTimer);
+      $('btnAlStart').disabled = true;
+      $('btnAlStart').textContent = '⏳ 自动学习运行中…';
+      $('alProgressBox').classList.remove('hidden');
+      $('alLogs').textContent = '正在启动后台自动学习引擎…';
+      try {
+        const { job } = await apiFetch('/admin/autolearn/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ queries, samples_per_species: Number($('alCount').value) }),
+        });
+        pollAutoLearnJob(job.id);
+      } catch (err) {
+        alert('启动失败：' + err.message);
+        $('btnAlStart').disabled = false;
+        $('btnAlStart').textContent = '🚀 启动自动学习';
+      }
+    };
+    $('btnReloadAl').onclick = loadAutoLearnSpecies;
+    $('btnAlExportZip').onclick = () => $('btnExportZip').click();
 
     let cachedAdminRecords = [];
     async function loadAdminRecords() {

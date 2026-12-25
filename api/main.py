@@ -11,12 +11,20 @@ import time
 import zipfile
 from pathlib import Path
 
+# MSYS2 Python on Windows can hang while creating the default Proactor loop
+# (its self-pipe accept never completes). PlantLens uses regular asyncio
+# tasks and thread offloading, so the selector loop is sufficient and keeps
+# CLI/unit-test invocations of asyncio.run reliable.
+if os.name == "nt":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 from fastapi import Body, FastAPI, File, Form, Header, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from auth import create_token, decode_token, verify_password
+from autolearn import AutoLearnManager
 from db import PlantLensDB
 from decision import decide as decide_output
 from memory import extract_embedding, match_memory, strip_exif_jpeg
@@ -35,7 +43,7 @@ QUEUE_LIMIT = int(os.environ.get("PLANTLENS_QUEUE", "4"))
 QUEUE_WAIT_S = float(os.environ.get("PLANTLENS_QUEUE_WAIT", "3"))
 MAX_BYTES = 10 * 1024 * 1024
 
-app = FastAPI(title="PlantLens API", version="2.4.0")
+app = FastAPI(title="PlantLens API", version="2.6.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -51,6 +59,13 @@ STARTED = time.time()
 
 SPEC = json.loads(CLASSES_PATH.read_text(encoding="utf-8")) if CLASSES_PATH.exists() else {"classes": []}
 CLASSES = {c["id"]: c for c in SPEC.get("classes", [])}
+autolearn_mgr = AutoLearnManager(
+    db=db,
+    predictor=predictor,
+    classes_dict=CLASSES,
+    feedback_img_dir=FEEDBACK_DIR / "images",
+    species_store_path=DB_PATH.parent / "autolearn_species.json",
+)
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 UGC_BLOCKED_WORDS = ("剧毒可食", "包治百病", "赌博", "色情", "暴力袭击", "私下交易", "代考", "诈骗")
 
@@ -229,7 +244,10 @@ async def predict(file: UploadFile = File(...)):
                     result["is_other"] = False
                     result["confidence"] = sim
                     result["reason"] = None
-                    result["confidence_hint"] = f"🧠 命中人工审核视觉记忆库（相似度 {sim*100:.1f}%）：由管理员 {hit.get('reviewer') or 'admin'} 审核确认的新增类别！"
+                    learned_encyc = next((x for x in autolearn_mgr.list_learned_species() if x.get("zh") == lbl), None)
+                    if learned_encyc:
+                        result["encyclopedia"] = learned_encyc
+                    result["confidence_hint"] = f"🧠 命中自动学习/人工审核视觉记忆库（相似度 {sim*100:.1f}%）：由 {hit.get('reviewer') or 'admin'} 入库！"
         except Exception:  # noqa: BLE001
             pass
 
@@ -564,6 +582,55 @@ def admin_handle_report(
         return JSONResponse(status_code=404, content={"error": "not_found", "message": "未找到该举报记录"})
     db.add_audit_log(admin["sub"], f"ugc_report_{action}", f"{updated['target_type']}:{updated['target_id']}", updated["reason"])
     return {"ok": True, "item": updated}
+
+
+# ─── Auto-Learn Engine (联网爬取百科 + Pl@ntNet 采图 + 自动特征训练) ───
+@app.post("/admin/autolearn/start")
+def admin_autolearn_start(payload: dict = Body(...), authorization: str | None = Header(default=None)):
+    admin, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    raw_queries = payload.get("queries")
+    if isinstance(raw_queries, str):
+        queries = [x.strip() for x in re.split(r"[,，;\n]+", raw_queries) if x.strip()]
+    elif isinstance(raw_queries, list):
+        queries = [str(x).strip() for x in raw_queries if str(x).strip()]
+    else:
+        queries = []
+    if not queries:
+        return JSONResponse(status_code=400, content={"error": "empty_queries", "message": "请输入至少一个植物名称或拉丁学名"})
+    if len(queries) > 10:
+        return JSONResponse(status_code=400, content={"error": "too_many_queries", "message": "单次最多批量学习 10 个物种"})
+    n_samples = int(payload.get("samples_per_species", 10))
+    job = autolearn_mgr.start_job(queries=queries, samples_per_species=n_samples, actor=admin["sub"])
+    return {"ok": True, "job": job}
+
+
+@app.get("/admin/autolearn/jobs")
+def admin_autolearn_jobs(authorization: str | None = Header(default=None)):
+    _, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    return {"items": autolearn_mgr.list_jobs()}
+
+
+@app.get("/admin/autolearn/jobs/{job_id}")
+def admin_autolearn_job_detail(job_id: str, authorization: str | None = Header(default=None)):
+    _, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    job = autolearn_mgr.get_job(job_id)
+    if not job:
+        return JSONResponse(status_code=404, content={"error": "not_found", "message": "未找到该自动学习任务"})
+    return {"job": job}
+
+
+@app.get("/admin/autolearn/species")
+def admin_autolearn_species(authorization: str | None = Header(default=None)):
+    _, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    return {"items": autolearn_mgr.list_learned_species()}
 
 
 if DOCS_DIR.exists():

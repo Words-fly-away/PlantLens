@@ -1,0 +1,15 @@
+[Unit]
+Description=PlantLens automatic Pl@ntNet retraining workflow
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=plantlens
+WorkingDirectory=/opt/plantlens
+Environment=PYTHONUNBUFFERED=1
+Environment=PLANTLENS_RELOAD_URL=http://127.0.0.1:8000/internal/reload
+EnvironmentFile=-/etc/plantlens/autoretrain.env
+ExecStart=/opt/plantlens/venv/bin/python /opt/plantlens/pipeline/auto_retrain.py --refresh-all --promote --device auto
+StandardOutput=append:/var/log/plantlens-autoretrain.log
+StandardError=append:/var/log/plantlens-autoretrain.log

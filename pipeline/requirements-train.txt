@@ -1,0 +1,9 @@
+# 训练与 ONNX 导出环境。API 运行环境不需要安装这些包。
+torch>=2.2
+torchvision>=0.17
+onnx>=1.16
+onnxruntime>=1.20
+onnxconverter-common>=1.14
+Pillow>=10.0
+numpy>=1.26
+certifi>=2024.0

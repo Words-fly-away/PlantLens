@@ -1,4 +1,4 @@
-"""ONNX 推理单例（支持 20 类 EfficientNet-B0 / MobileNetV3 以及管理员热切换与回滚）。"""
+"""ONNX 推理单例（支持动态类别数的 EfficientNet-B0 / MobileNetV3 热切换）。"""
 from __future__ import annotations
 
 import json
@@ -57,7 +57,7 @@ class Predictor:
         self._lock = threading.Lock()
         self._load()
 
-    def _create_session(self, path: Path) -> tuple[ort.InferenceSession, str, tuple[int, int]]:
+    def _create_session(self, path: Path) -> tuple[ort.InferenceSession, str, tuple[int, int], int | None]:
         so = ort.SessionOptions()
         so.intra_op_num_threads = self.threads
         so.inter_op_num_threads = 1
@@ -66,7 +66,9 @@ class Predictor:
         iname = sess.get_inputs()[0].name
         shape = sess.get_inputs()[0].shape
         hw = int(shape[2]), int(shape[3])
-        return sess, iname, hw
+        output_shape = sess.get_outputs()[0].shape if sess.get_outputs() else []
+        output_classes = output_shape[-1] if output_shape and isinstance(output_shape[-1], int) else None
+        return sess, iname, hw, output_classes
 
     def _load(self) -> None:
         try:
@@ -84,7 +86,9 @@ class Predictor:
             self._on_fail()
             return
         try:
-            sess, iname, hw = self._create_session(self.model_path)
+            sess, iname, hw, output_classes = self._create_session(self.model_path)
+            if output_classes is not None and output_classes != len(self.classes):
+                raise ModelError(f"模型输出维度 {output_classes} 与 classes.json 的 {len(self.classes)} 类不一致")
             self.session = sess
             self.input_name = iname
             self.input_hw = hw
@@ -104,7 +108,9 @@ class Predictor:
         if not target.exists():
             raise ModelError(f"模型文件不存在：{safe_name}")
         t0 = time.perf_counter()
-        sess, iname, hw = self._create_session(target)
+        sess, iname, hw, output_classes = self._create_session(target)
+        if output_classes is not None and output_classes != len(self.classes):
+            raise ModelError(f"模型输出维度 {output_classes} 与 classes.json 的 {len(self.classes)} 类不一致")
         # 冒烟校验一次，确保输入输出正常
         sess.run(None, {iname: np.zeros((1, 3, hw[0], hw[1]), dtype=np.float32)})
         with self._lock:
@@ -120,6 +126,34 @@ class Predictor:
             "current": safe_name,
             "load_ms": round((time.perf_counter() - t0) * 1000, 1),
         }
+
+    def reload_bundle(self, model_path: str | Path, classes_path: str | Path | None = None) -> dict:
+        """原子加载一套新的模型和类别表，失败时保留当前会话。"""
+        target_model = Path(model_path)
+        target_classes = Path(classes_path) if classes_path else self.classes_path
+        try:
+            new_classes = json.loads(target_classes.read_text(encoding="utf-8"))["classes"]
+        except Exception as exc:  # noqa: BLE001
+            raise ModelError(f"类别表读取失败：{exc}") from exc
+        if not target_model.exists() or target_model.stat().st_size < 1024:
+            raise ModelError(f"模型文件不存在或过小：{target_model}")
+        t0 = time.perf_counter()
+        sess, iname, hw, output_classes = self._create_session(target_model)
+        if output_classes is not None and output_classes != len(new_classes):
+            raise ModelError(f"模型输出维度 {output_classes} 与新类别表的 {len(new_classes)} 类不一致")
+        sess.run(None, {iname: np.zeros((1, 3, hw[0], hw[1]), dtype=np.float32)})
+        with self._lock:
+            previous = self.model_path.name
+            self.model_path = target_model
+            self.classes_path = target_classes
+            self.classes = new_classes
+            self.session = sess
+            self.input_name = iname
+            self.input_hw = hw
+            self.loaded_at = time.time()
+            self.error = None
+        return {"previous": previous, "current": target_model.name,
+                "num_classes": len(new_classes), "load_ms": round((time.perf_counter() - t0) * 1000, 1)}
 
     def _on_fail(self) -> None:
         if os.environ.get("PLANTLENS_FAIL_FAST", "0") == "1":

@@ -577,6 +577,42 @@ def admin_switch_model(
     return {"ok": True, **res}
 
 
+@app.post("/admin/models/reload")
+def admin_reload_bundle(authorization: str | None = Header(default=None)):
+    """重新读取磁盘上的当前模型和类别表，供发布脚本在不停机时调用。"""
+    admin, err = _require_admin(authorization)
+    if err is not None:
+        return err
+    try:
+        res = predictor.reload_bundle(predictor.model_path, CLASSES_PATH)
+        global SPEC, CLASSES
+        SPEC = json.loads(CLASSES_PATH.read_text(encoding="utf-8"))
+        CLASSES = {c["id"]: c for c in SPEC.get("classes", [])}
+        autolearn_mgr.classes_dict = CLASSES
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse(status_code=500, content={"error": "reload_failed", "message": str(exc)})
+    db.add_audit_log(admin["sub"], "reload_bundle", res["current"], f"classes={res['num_classes']}")
+    return {"ok": True, **res}
+
+
+@app.post("/internal/reload")
+def internal_reload_bundle(x_plantlens_reload_token: str | None = Header(default=None)):
+    """给本机自动发布器使用的受保护热加载接口。"""
+    expected = os.environ.get("PLANTLENS_RELOAD_TOKEN", "").strip()
+    if not expected or x_plantlens_reload_token != expected:
+        return JSONResponse(status_code=404, content={"error": "not_found"})
+    try:
+        res = predictor.reload_bundle(predictor.model_path, CLASSES_PATH)
+        global SPEC, CLASSES
+        SPEC = json.loads(CLASSES_PATH.read_text(encoding="utf-8"))
+        CLASSES = {c["id"]: c for c in SPEC.get("classes", [])}
+        autolearn_mgr.classes_dict = CLASSES
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse(status_code=500, content={"error": "reload_failed", "message": str(exc)})
+    db.add_audit_log("autoretrain", "reload_bundle", res["current"], f"classes={res['num_classes']}")
+    return {"ok": True, **res}
+
+
 @app.get("/admin/audit")
 def admin_audit(limit: int = Query(default=100, ge=1, le=300), authorization: str | None = Header(default=None)):
     _, err = _require_admin(authorization)

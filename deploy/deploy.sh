@@ -65,14 +65,14 @@ chown -R plantlens:plantlens "$API" "$ROOT"
 chmod -R u+rwX,go-rwx "$API/feedback"
 
 # 4) 模型必须在位（缺模型时服务会以 degraded 状态启动，但部署阶段就该拦住）
-if [[ ! -s "$API/model/mobilenetv3_int8.onnx" ]]; then
+if [[ ! -s "$API/model/efficientnet_b0_fp16.onnx" ]]; then
   if [[ $ALLOW_MISSING_MODEL -eq 1 ]]; then
     log "警告：没有模型文件，按 --allow-missing-model 继续部署（服务会以 degraded 状态起来，/predict 返回 503）"
   else
-    die "缺少模型文件 $API/model/mobilenetv3_int8.onnx —— 先 scp 模型上来；服务起来也是 degraded"
+    die "缺少模型文件 $API/model/efficientnet_b0_fp16.onnx —— 先 scp 模型上来；服务起来也是 degraded"
   fi
 else
-  log "模型：$(du -h "$API/model/mobilenetv3_int8.onnx" | cut -f1)"
+  log "模型：$(du -h "$API/model/efficientnet_b0_fp16.onnx" | cut -f1)"
 fi
 
 # 5) systemd

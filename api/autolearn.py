@@ -244,10 +244,11 @@ def crawl_plantnet_images(
     zh_name: str,
     save_dir: Path,
     limit: int = 12,
+    exclude_occ_ids: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """从 Pl@ntNet 官方 GBIF 数据集并行采集真实植物观测图片并去 EXIF 保存。"""
     save_dir.mkdir(parents=True, exist_ok=True)
-    limit = max(3, min(int(limit), 30))
+    limit = max(3, min(int(limit), 300))
 
     queries = [sci_name]
     parts = sci_name.split()
@@ -256,6 +257,7 @@ def crawl_plantnet_images(
 
     candidates: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
+    excluded = {str(x) for x in (exclude_occ_ids or set())}
     for q in queries:
         if len(candidates) >= limit * 2:
             break
@@ -263,7 +265,7 @@ def crawl_plantnet_images(
             "datasetKey": PLANTNET_DATASET_KEY,
             "scientificName": q,
             "mediaType": "StillImage",
-            "limit": min(60, limit * 4),
+            "limit": min(300, limit * 4),
         })
         try:
             data = _http_get_json(f"https://api.gbif.org/v1/occurrence/search?{qs}", timeout=18)
@@ -271,6 +273,8 @@ def crawl_plantnet_images(
             continue
         for rec in data.get("results", []):
             occ_id = str(rec.get("key", ""))
+            if occ_id in excluded:
+                continue
             country = rec.get("countryCode") or ""
             for m in rec.get("media", []):
                 if m.get("type") != "StillImage":
@@ -282,6 +286,8 @@ def crawl_plantnet_images(
                 candidates.append({
                     "occ_id": occ_id,
                     "country": country,
+                    "observer": rec.get("recordedBy") or rec.get("identifiedBy") or f"occ_{occ_id}",
+                    "license": rec.get("license") or "unknown",
                     "image_url": img_url,
                     "query": q,
                 })

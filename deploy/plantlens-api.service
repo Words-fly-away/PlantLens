@@ -9,8 +9,9 @@ Type=simple
 User=plantlens
 Group=plantlens
 WorkingDirectory=/opt/plantlens/api
-Environment=PLANTLENS_MODEL=/opt/plantlens/api/model/mobilenetv3_int8.onnx
+Environment=PLANTLENS_MODEL=/opt/plantlens/api/model/efficientnet_b0_fp16.onnx
 Environment=PLANTLENS_CLASSES=/opt/plantlens/api/classes.json
+EnvironmentFile=-/etc/plantlens/api.env
 Environment=PLANTLENS_THRESHOLD=0.6
 Environment=PLANTLENS_THREADS=2
 Environment=PLANTLENS_QUEUE=4
@@ -29,7 +30,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
 ProtectHome=true
-ReadWritePaths=/opt/plantlens/api/feedback /opt/plantlens/api/logs
+ReadWritePaths=/opt/plantlens/api/feedback /opt/plantlens/api/logs /opt/plantlens/artifacts
 LimitNOFILE=4096
 
 [Install]

@@ -88,7 +88,7 @@ def post_predict(base: str, path: Path, timeout: int = 30) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="本地推理 / 与线上服务比对 / 拒识率统计")
-    ap.add_argument("--model", default=str(API / "model" / "mobilenetv3_int8.onnx"))
+    ap.add_argument("--model", default=str(API / "model" / "efficientnet_b0_fp16.onnx"))
     ap.add_argument("--classes", default=str(API / "classes.json"))
     ap.add_argument("--dir", default="", help="图片文件或目录")
     ap.add_argument("--compare", default="", help="服务 base URL，如 http://127.0.0.1:8000")

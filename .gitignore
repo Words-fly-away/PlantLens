@@ -19,5 +19,12 @@ api/feedback/
 api/data/
 samples/
 *.db
+pip-build-tracker-*/
+pip-ephem-wheel-cache-*/
+pip-install-*/
+pip-metadata-*/
+pip-unpack-*/
+.gemini-handoff/
+_diag*.py
 .DS_Store
 Thumbs.db

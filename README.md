@@ -87,6 +87,18 @@
 
 ![PlantLens 自动学习引擎](docs/screenshots/06_admin_autolearn.png)
 
+### 7. 🔁 自动扩类与每日重训
+
+管理员通过陌生植物纠错后，现有自动学习引擎会记录候选物种。Colab 入口在 [`colab/plantlens_auto_retrain.ipynb`](colab/plantlens_auto_retrain.ipynb)，可以读取这些候选，并从 Pl@ntNet/GBIF 获取照片、扩展类别、重训 EfficientNet-B0、验证后导出新 ONNX。
+
+每日刷新全部类别可以运行：
+
+```bash
+python pipeline/auto_retrain.py --refresh-all --promote --device cuda
+```
+
+发布前会检查新旧类别指标，失败时保留旧模型并保存回滚副本。Linux 定时任务和 Windows `autoretrain.bat` 已包含在仓库中。
+
 ---
 
 ## 📊 模型与跨平台实测效果
